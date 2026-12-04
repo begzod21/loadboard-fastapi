@@ -64,8 +64,9 @@ class CurrentUser:
         company_teams: list[str] | str | None = None,
         personal_teams: list[str] | str | None = None,
         include_unassigned: bool = False,
+        include_coverage_shared_teams: bool = False,
     ):
-        from sqlalchemy import and_, false, or_, select, true
+        from sqlalchemy import Integer, and_, column, false, or_, select, table, true
         from app.models.vehicle import Team, Vehicle
 
         personal_subquery = select(Team.id).where(
@@ -146,6 +147,39 @@ class CurrentUser:
             filter_conds.append(Vehicle.team_id.in_(p_ids))
         elif p_all:
             filter_conds.append(Vehicle.team_id.in_(personal_subquery))
+
+        if include_coverage_shared_teams:
+            if self.has_company_teams:
+                user_teams = table(
+                    "user_user_teams",
+                    column("user_id", Integer),
+                    column("team_id", Integer),
+                )
+                users = table("user_user", column("id", Integer))
+                users_with_company_teams = (
+                    select(user_teams.c.user_id)
+                    .join(Team, Team.id == user_teams.c.team_id)
+                    .where(
+                        or_(Team.is_personal.is_(False), Team.is_personal.is_(None)),
+                        Team.user_id.is_(None),
+                    )
+                )
+                users_with_matching_company_teams = select(
+                    user_teams.c.user_id
+                ).where(user_teams.c.team_id.in_(self.company_team_ids))
+                users_without_company_teams = select(users.c.id).where(
+                    ~users.c.id.in_(users_with_company_teams)
+                )
+                shared_personal_teams = select(Team.id).where(
+                    or_(Team.is_personal.is_(True), Team.user_id.is_not(None)),
+                    or_(
+                        Team.user_id.in_(users_with_matching_company_teams),
+                        Team.user_id.in_(users_without_company_teams),
+                    ),
+                )
+            else:
+                shared_personal_teams = personal_subquery
+            filter_conds.append(Vehicle.team_id.in_(shared_personal_teams))
 
         if not filter_conds:
             return false()

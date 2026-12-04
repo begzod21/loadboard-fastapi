@@ -204,7 +204,14 @@ class LoadDetailService:
             )
             if view_mode == "own":
                 stmt = stmt.where(Bid.dispatcher_id == self.user.user_id)
-            stmt = stmt.where(self.user.get_vehicle_team_condition())
+            stmt = stmt.where(
+                self.user.get_vehicle_team_condition(
+                    include_unassigned=True,
+                    include_coverage_shared_teams=(
+                        "CAN_COVERAGE_SHARED_TEAMS" in self.user.permissions
+                    ),
+                )
+            )
 
             rows = (await self.session.execute(stmt)).mappings().all()
 

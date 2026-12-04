@@ -1,0 +1,122 @@
+import os
+import unittest
+
+for key, value in {
+    "DB_HOST": "localhost",
+    "DB_PORT": "5432",
+    "DB_USER": "test",
+    "DB_PASSWORD": "test",
+    "DB_NAME": "test",
+    "REDIS_HOST": "localhost",
+    "REDIS_PORT": "6379",
+}.items():
+    os.environ.setdefault(key, value)
+
+from sqlalchemy import (
+    Boolean,
+    Column,
+    Integer,
+    MetaData,
+    Table,
+    create_engine,
+    insert,
+    select,
+)
+
+from app.core.security import CurrentUser
+from app.models.vehicle import Vehicle
+
+
+class CoverageSharedTeamFilterTests(unittest.TestCase):
+    def setUp(self) -> None:
+        metadata = MetaData()
+        self.vehicles = Table("owner_vehicle", metadata, Column("team_id", Integer))
+        self.teams = Table(
+            "user_team",
+            metadata,
+            Column("id", Integer),
+            Column("user_id", Integer),
+            Column("is_personal", Boolean),
+        )
+        self.users = Table("user_user", metadata, Column("id", Integer))
+        self.user_teams = Table(
+            "user_user_teams",
+            metadata,
+            Column("user_id", Integer),
+            Column("team_id", Integer),
+        )
+        self.engine = create_engine("sqlite://")
+        metadata.create_all(self.engine)
+
+        with self.engine.begin() as connection:
+            connection.execute(
+                insert(self.users),
+                [{"id": user_id} for user_id in range(1, 6)],
+            )
+            connection.execute(
+                insert(self.teams),
+                [
+                    {"id": 7, "user_id": None, "is_personal": False},
+                    {"id": 8, "user_id": None, "is_personal": False},
+                    {"id": 101, "user_id": 2, "is_personal": True},
+                    {"id": 102, "user_id": 3, "is_personal": True},
+                    {"id": 103, "user_id": 4, "is_personal": True},
+                    {"id": 104, "user_id": None, "is_personal": True},
+                    {"id": 110, "user_id": 1, "is_personal": True},
+                ],
+            )
+            connection.execute(
+                insert(self.user_teams),
+                [
+                    {"user_id": 1, "team_id": 7},
+                    {"user_id": 2, "team_id": 7},
+                    {"user_id": 3, "team_id": 8},
+                ],
+            )
+            connection.execute(
+                insert(self.vehicles),
+                [{"team_id": team_id} for team_id in [None, 7, 8, 101, 102, 103, 104, 110]],
+            )
+
+    def tearDown(self) -> None:
+        self.engine.dispose()
+
+    def visible_teams(
+        self,
+        user: CurrentUser,
+        include_coverage_shared_teams: bool,
+    ) -> set[int | None]:
+        condition = user.get_vehicle_team_condition(
+            include_unassigned=True,
+            include_coverage_shared_teams=include_coverage_shared_teams,
+        )
+        with self.engine.connect() as connection:
+            return set(connection.scalars(select(Vehicle.team_id).where(condition)).all())
+
+    def test_permission_adds_personal_teams_shared_by_company_and_unassigned_users(self) -> None:
+        user = CurrentUser(company_team_ids=[7], personal_team_id=110, user_id=1)
+
+        self.assertEqual(
+            self.visible_teams(user, include_coverage_shared_teams=True),
+            {None, 7, 101, 103, 110},
+        )
+
+    def test_without_permission_only_shows_own_company_and_personal_teams(self) -> None:
+        user = CurrentUser(company_team_ids=[7], personal_team_id=110, user_id=1)
+
+        self.assertEqual(
+            self.visible_teams(user, include_coverage_shared_teams=False),
+            {None, 7, 110},
+        )
+
+    def test_permission_without_company_teams_includes_all_teams(self) -> None:
+        user = CurrentUser(personal_team_id=103, user_id=4)
+
+        self.assertEqual(
+            self.visible_teams(user, include_coverage_shared_teams=True),
+            {None, 7, 8, 101, 102, 103, 104, 110},
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
