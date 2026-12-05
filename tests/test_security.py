@@ -1,5 +1,6 @@
 import os
 import unittest
+from unittest.mock import AsyncMock, Mock
 
 for key, value in {
     "DB_HOST": "localhost",
@@ -21,10 +22,12 @@ from sqlalchemy import (
     create_engine,
     insert,
     select,
+    true,
 )
 
 from app.core.security import CurrentUser
 from app.models.vehicle import Vehicle
+from app.services.vehicle import VehicleListService
 
 
 class CoverageSharedTeamFilterTests(unittest.TestCase):
@@ -167,6 +170,32 @@ class CoverageSharedTeamFilterTests(unittest.TestCase):
                 only_my_vehicles=True,
             ),
             set(),
+        )
+
+
+class VehicleListServiceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_driver_bid_vehicle_ids_uses_requested_team_scope(self) -> None:
+        user = Mock()
+        user.get_vehicle_team_condition.return_value = true()
+        session = Mock()
+        scalar_result = Mock()
+        scalar_result.all.return_value = [12, None]
+        session.scalars = AsyncMock(return_value=scalar_result)
+
+        service = VehicleListService(session, user)
+        vehicle_ids = await service._driver_bid_vehicle_ids(
+            34,
+            only_my_teams=True,
+            only_my_vehicles=False,
+        )
+
+        self.assertEqual(vehicle_ids, [12])
+        user.get_vehicle_team_condition.assert_called_once_with(
+            company_teams=None,
+            personal_teams=None,
+            include_unassigned=True,
+            only_my_teams=True,
+            only_my_vehicles=False,
         )
 
 

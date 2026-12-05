@@ -174,7 +174,12 @@ class VehicleListService:
             if load.pick_up_longitude is not None and load.pick_up_latitude is not None:
                 longitude = float(load.pick_up_longitude)
                 latitude = float(load.pick_up_latitude)
-            driver_bid_vehicle_ids = await self._driver_bid_vehicle_ids(params.load_id, filters=filters)
+            driver_bid_vehicle_ids = await self._driver_bid_vehicle_ids(
+                params.load_id,
+                filters=filters,
+                only_my_teams=params.only_my_teams,
+                only_my_vehicles=params.only_my_vehicles,
+            )
 
         if params.bid_id:
             bid = await self.session.get(Bid, params.bid_id)
@@ -570,7 +575,12 @@ class VehicleListService:
         return count, results
 
     async def _driver_bid_vehicle_ids(
-        self, load_id: int, filters: VehicleFilter | None = None
+        self,
+        load_id: int,
+        filters: VehicleFilter | None = None,
+        *,
+        only_my_teams: bool,
+        only_my_vehicles: bool,
     ) -> list[int]:
         stmt = (
             select(DriverBid.vehicle_id)
@@ -583,8 +593,8 @@ class VehicleListService:
                     company_teams=filters.company_teams if filters else None,
                     personal_teams=filters.personal_teams if filters else None,
                     include_unassigned=True,
-                    only_my_teams=params.only_my_teams,
-                    only_my_vehicles=params.only_my_vehicles,
+                    only_my_teams=only_my_teams,
+                    only_my_vehicles=only_my_vehicles,
                 ),
             )
         )
