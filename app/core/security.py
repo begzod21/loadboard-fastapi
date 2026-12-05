@@ -65,6 +65,8 @@ class CurrentUser:
         personal_teams: list[str] | str | None = None,
         include_unassigned: bool = False,
         include_coverage_shared_teams: bool = False,
+        only_my_teams: bool = False,
+        only_my_vehicles: bool = False,
     ):
         from sqlalchemy import Integer, and_, column, false, or_, select, table, true
         from app.models.vehicle import Team, Vehicle
@@ -81,7 +83,12 @@ class CurrentUser:
         p_ids, p_all = parse_team_filter(personal_teams)
 
         # Superuser without company teams and without any filter sees everything
-        if self.is_superuser and not self.has_company_teams and not (c_ids or c_all or p_ids or p_all):
+        if (
+            self.is_superuser
+            and not self.has_company_teams
+            and not only_my_vehicles
+            and not (c_ids or c_all or p_ids or p_all)
+        ):
             return true()
 
         # A user without an assigned team has access across all teams, including
@@ -89,6 +96,7 @@ class CurrentUser:
         if (
             not self.has_company_teams
             and self.personal_team_id is None
+            and not only_my_vehicles
             and not (c_ids or c_all or p_ids or p_all)
         ):
             return true()
@@ -184,7 +192,15 @@ class CurrentUser:
         if not filter_conds:
             return false()
 
-        return and_(allowed_perm, or_(*filter_conds))
+        strict_team_conditions = []
+        if only_my_teams and self.has_company_teams:
+            strict_team_conditions.append(Vehicle.team_id.in_(self.company_team_ids))
+        if only_my_vehicles:
+            if self.personal_team_id is None:
+                return false()
+            strict_team_conditions.append(Vehicle.team_id == self.personal_team_id)
+
+        return and_(allowed_perm, or_(*filter_conds), *strict_team_conditions)
 
     def get_load_team_condition(self):
         from sqlalchemy import and_, exists, or_, select

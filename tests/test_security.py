@@ -85,10 +85,14 @@ class CoverageSharedTeamFilterTests(unittest.TestCase):
         self,
         user: CurrentUser,
         include_coverage_shared_teams: bool,
+        only_my_teams: bool = False,
+        only_my_vehicles: bool = False,
     ) -> set[int | None]:
         condition = user.get_vehicle_team_condition(
             include_unassigned=True,
             include_coverage_shared_teams=include_coverage_shared_teams,
+            only_my_teams=only_my_teams,
+            only_my_vehicles=only_my_vehicles,
         )
         with self.engine.connect() as connection:
             return set(connection.scalars(select(Vehicle.team_id).where(condition)).all())
@@ -115,6 +119,54 @@ class CoverageSharedTeamFilterTests(unittest.TestCase):
         self.assertEqual(
             self.visible_teams(user, include_coverage_shared_teams=True),
             {None, 7, 8, 101, 102, 103, 104, 110},
+        )
+
+    def test_only_my_teams_excludes_personal_and_unassigned_vehicles(self) -> None:
+        user = CurrentUser(company_team_ids=[7], personal_team_id=110, user_id=1)
+
+        self.assertEqual(
+            self.visible_teams(
+                user,
+                include_coverage_shared_teams=True,
+                only_my_teams=True,
+            ),
+            {7},
+        )
+
+    def test_only_my_teams_without_company_teams_preserves_existing_scope(self) -> None:
+        user = CurrentUser(personal_team_id=103, user_id=4)
+
+        self.assertEqual(
+            self.visible_teams(
+                user,
+                include_coverage_shared_teams=False,
+                only_my_teams=True,
+            ),
+            {None, 7, 8, 103},
+        )
+
+    def test_only_my_vehicles_returns_only_personal_team_vehicles(self) -> None:
+        user = CurrentUser(company_team_ids=[7], personal_team_id=110, user_id=1)
+
+        self.assertEqual(
+            self.visible_teams(
+                user,
+                include_coverage_shared_teams=False,
+                only_my_vehicles=True,
+            ),
+            {110},
+        )
+
+    def test_only_my_vehicles_without_personal_team_returns_no_vehicles(self) -> None:
+        user = CurrentUser(company_team_ids=[7], user_id=1)
+
+        self.assertEqual(
+            self.visible_teams(
+                user,
+                include_coverage_shared_teams=False,
+                only_my_vehicles=True,
+            ),
+            set(),
         )
 
 

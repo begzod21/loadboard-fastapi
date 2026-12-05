@@ -113,6 +113,8 @@ class VehicleListParams:
     vehicle_ids: list[int] = field(default_factory=list)
     show_only_selected: bool = False
     has_matching_vehicles: bool = False
+    only_my_teams: bool = False
+    only_my_vehicles: bool = False
     page: int = 1
     page_size: int = 20
 
@@ -236,6 +238,8 @@ class VehicleListService:
             company_teams=filters.company_teams if filters else None,
             personal_teams=filters.personal_teams if filters else None,
             include_unassigned=True,
+            only_my_teams=params.only_my_teams,
+            only_my_vehicles=params.only_my_vehicles,
         )
         base = and_(
             Vehicle.status == 1,
@@ -380,8 +384,13 @@ class VehicleListService:
                 company_teams=filters.company_teams if filters else None,
                 personal_teams=filters.personal_teams if filters else None,
                 include_unassigned=True,
+                only_my_teams=params.only_my_teams,
+                only_my_vehicles=params.only_my_vehicles,
             )
-            if is_bid and vehicle_id:
+            has_strict_team_scope = params.only_my_vehicles or (
+                params.only_my_teams and self.user.has_company_teams
+            )
+            if is_bid and vehicle_id and not has_strict_team_scope:
                 cond = or_(cond, Vehicle.id == vehicle_id)
             return cond
 
@@ -574,6 +583,8 @@ class VehicleListService:
                     company_teams=filters.company_teams if filters else None,
                     personal_teams=filters.personal_teams if filters else None,
                     include_unassigned=True,
+                    only_my_teams=params.only_my_teams,
+                    only_my_vehicles=params.only_my_vehicles,
                 ),
             )
         )

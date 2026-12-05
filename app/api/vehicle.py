@@ -40,6 +40,14 @@ async def list_vehicles(
             "weight (requires load_id or bid_id)."
         ),
     ),
+    only_my_teams: bool = Query(
+        default=False,
+        description="If true, only return vehicles assigned to your company teams when you have any.",
+    ),
+    only_my_vehicles: bool = Query(
+        default=False,
+        description="If true, only return vehicles assigned to your personal team.",
+    ),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=40, ge=1, le=100),
     filters: VehicleFilter = Depends(vehicle_filter_params),
@@ -68,6 +76,8 @@ async def list_vehicles(
         vehicle_ids=vehicle_ids_list,
         show_only_selected=show_only_selected,
         has_matching_vehicles=has_matching_vehicles,
+        only_my_teams=only_my_teams,
+        only_my_vehicles=only_my_vehicles,
         page=page,
         page_size=page_size,
     )
