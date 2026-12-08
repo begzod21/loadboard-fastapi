@@ -1,3 +1,4 @@
+import datetime
 import os
 import unittest
 from unittest.mock import AsyncMock, Mock
@@ -262,6 +263,71 @@ class LoadDetailInfoTeamFilterTests(unittest.IsolatedAsyncioTestCase):
             include_unassigned=True,
             only_my_teams=True,
             only_my_vehicles=True,
+        )
+
+    async def test_get_info_checks_planned_date_against_load_pickup(self) -> None:
+        async def get_info(
+            planned_date_time: datetime.datetime | None,
+            pick_up_date: datetime.datetime | None,
+        ):
+            load = Mock(
+                id=34,
+                pick_up_latitude=40.0,
+                pick_up_longitude=-75.0,
+                pick_up_date=pick_up_date,
+                vehicle_type="Small Straight",
+                weight=10000,
+            )
+            vehicle = Mock(
+                id=12,
+                latitude=None,
+                longitude=None,
+                planned_latitude=40.0,
+                planned_longitude=-75.0,
+                planned_address="planned location",
+                planned_date_time=planned_date_time,
+                payload_lbs=12000,
+                all_type_names=["Small Straight"],
+            )
+            session = Mock()
+            session.scalar = AsyncMock(return_value=load)
+            vehicle_result = Mock()
+            vehicle_result.unique.return_value.all.return_value = [vehicle]
+            session.scalars = AsyncMock(return_value=vehicle_result)
+
+            user = Mock()
+            user.get_vehicle_team_condition.return_value = true()
+            service = LoadDetailService(session, user, tenant=None)
+            return await service.get_info(
+                34,
+                LoadFilter(radius=170, has_matching_vehicles=True),
+            )
+
+        pickup = datetime.datetime(2025, 1, 10, 12)
+        planned_before_pickup = datetime.datetime(2025, 1, 10, 11)
+
+        self.assertIsNone(
+            await get_info(
+                planned_date_time=datetime.datetime(2025, 1, 10, 13),
+                pick_up_date=pickup,
+            )
+        )
+        self.assertEqual(
+            (await get_info(planned_before_pickup, pickup)).nearest_vehicles_count,
+            1,
+        )
+        self.assertEqual(
+            (await get_info(planned_date_time=None, pick_up_date=pickup)).nearest_vehicles_count,
+            1,
+        )
+        self.assertEqual(
+            (
+                await get_info(
+                    planned_date_time=datetime.datetime(2025, 1, 10, 13),
+                    pick_up_date=None,
+                )
+            ).nearest_vehicles_count,
+            1,
         )
 
 

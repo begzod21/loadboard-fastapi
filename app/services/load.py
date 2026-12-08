@@ -535,11 +535,17 @@ class LoadDetailService:
             v_type_names = row.all_type_names
 
             curr_valid = v_lat is not None and v_lon is not None and (v_lat != 0 or v_lon != 0)
+            planned_date_valid = (
+                row.planned_date_time is None
+                or load.pick_up_date is None
+                or row.planned_date_time <= load.pick_up_date
+            )
             plan_valid = (
                 v_plat is not None
                 and v_plon is not None
                 and (v_plat != 0 or v_plon != 0)
                 and bool(row.planned_address and row.planned_address.strip())
+                and planned_date_valid
             )
 
             d_curr = (
