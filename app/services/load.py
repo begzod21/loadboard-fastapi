@@ -314,6 +314,9 @@ class LoadDetailService:
         self,
         load_id: int,
         filters: LoadFilter,
+        *,
+        only_my_teams: bool = False,
+        only_my_vehicles: bool = False,
     ) -> LoadDetailInfoSchema | None:
         clauses = [
             Load.id == load_id,
@@ -468,6 +471,8 @@ class LoadDetailService:
             company_teams=filters.company_teams,
             personal_teams=filters.personal_teams,
             include_unassigned=True,
+            only_my_teams=only_my_teams,
+            only_my_vehicles=only_my_vehicles,
         )
 
         if mode == "vehicle":

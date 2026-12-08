@@ -26,7 +26,9 @@ from sqlalchemy import (
 )
 
 from app.core.security import CurrentUser
+from app.filters.load import LoadFilter
 from app.models.vehicle import Vehicle
+from app.services.load import LoadDetailService
 from app.services.vehicle import VehicleListService
 
 
@@ -124,6 +126,27 @@ class CoverageSharedTeamFilterTests(unittest.TestCase):
             {None, 7, 8, 101, 102, 103, 104, 110},
         )
 
+    def test_user_without_teams_falls_back_to_company_teams_only(self) -> None:
+        user = CurrentUser(user_id=5)
+
+        self.assertEqual(
+            self.visible_teams(user, include_coverage_shared_teams=False),
+            {None, 7, 8},
+        )
+
+    def test_personal_team_filter_keeps_own_personal_team(self) -> None:
+        user = CurrentUser(company_team_ids=[7], personal_team_id=110, user_id=1)
+        condition = user.get_vehicle_team_condition(
+            company_teams=["7"],
+            personal_teams=["101"],
+            include_unassigned=True,
+        )
+
+        with self.engine.connect() as connection:
+            visible = set(connection.scalars(select(Vehicle.team_id).where(condition)).all())
+
+        self.assertEqual(visible, {None, 7, 101, 110})
+
     def test_only_my_teams_excludes_personal_and_unassigned_vehicles(self) -> None:
         user = CurrentUser(company_team_ids=[7], personal_team_id=110, user_id=1)
 
@@ -196,6 +219,49 @@ class VehicleListServiceTests(unittest.IsolatedAsyncioTestCase):
             include_unassigned=True,
             only_my_teams=True,
             only_my_vehicles=False,
+        )
+
+
+class LoadDetailInfoTeamFilterTests(unittest.IsolatedAsyncioTestCase):
+    async def test_get_info_applies_vehicle_list_team_scope_and_type_filters(self) -> None:
+        load = Mock(
+            id=34,
+            pick_up_latitude=40.0,
+            pick_up_longitude=-75.0,
+            vehicle_type="Small Straight",
+            weight=10000,
+        )
+        session = Mock()
+        session.scalar = AsyncMock(return_value=load)
+        vehicle_result = Mock()
+        vehicle_result.unique.return_value.all.return_value = []
+        session.scalars = AsyncMock(return_value=vehicle_result)
+
+        user = Mock()
+        user.get_vehicle_team_condition.return_value = true()
+        service = LoadDetailService(session, user, tenant=None)
+        filters = LoadFilter(
+            vehicle_type="Small Straight,Large Straight",
+            vehicle_types="Small Straight,Large Straight",
+            radius=170,
+            has_matching_vehicles=True,
+            company_teams=["7"],
+            personal_teams=["101"],
+        )
+
+        await service.get_info(
+            34,
+            filters,
+            only_my_teams=True,
+            only_my_vehicles=True,
+        )
+
+        user.get_vehicle_team_condition.assert_called_once_with(
+            company_teams=["7"],
+            personal_teams=["101"],
+            include_unassigned=True,
+            only_my_teams=True,
+            only_my_vehicles=True,
         )
 
 

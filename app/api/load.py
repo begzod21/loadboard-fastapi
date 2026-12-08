@@ -84,13 +84,26 @@ async def retrieve_load(
 async def get_load_detail_info(
     request: Request,
     load_id: int,
+    only_my_teams: bool = Query(
+        default=False,
+        description="If true, only return vehicles assigned to your company teams when you have any.",
+    ),
+    only_my_vehicles: bool = Query(
+        default=False,
+        description="If true, only return vehicles assigned to your personal team.",
+    ),
     filters: LoadFilter = Depends(load_filter_params),
     session: AsyncSession = Depends(get_tenant_db),
     user: CurrentUser = Depends(get_current_user),
 ) -> LoadDetailInfoSchema:
     tenant = getattr(request.state, "tenant", None)
     service = LoadDetailService(session, user, tenant=tenant)
-    info = await service.get_info(load_id, filters)
+    info = await service.get_info(
+        load_id,
+        filters,
+        only_my_teams=only_my_teams,
+        only_my_vehicles=only_my_vehicles,
+    )
     if info is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found.")
     return info
