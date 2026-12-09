@@ -173,7 +173,6 @@ class LoadDetailInfoSchema(BaseModel):
     nearest_vehicles_count: int = 0
     miles_out_by_type: int = 0
     nearest_vehicles_count_by_type: int = 0
-    vehicle_ids: list[int] = Field(default_factory=list)
 
 
 

@@ -224,7 +224,7 @@ class VehicleListServiceTests(unittest.IsolatedAsyncioTestCase):
 
 
 class LoadDetailInfoTeamFilterTests(unittest.IsolatedAsyncioTestCase):
-    async def test_get_info_returns_unique_ids_of_matching_vehicles_in_radius(self) -> None:
+    async def test_get_info_counts_only_matching_vehicles_in_radius(self) -> None:
         load = Mock(
             id=34,
             pick_up_latitude=40.0,
@@ -277,8 +277,8 @@ class LoadDetailInfoTeamFilterTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertIsNotNone(info)
-        self.assertEqual(info.vehicle_ids, [12])
         self.assertEqual(info.nearest_vehicles_count, 2)
+        self.assertEqual(info.nearest_vehicles_count_by_type, 2)
 
     async def test_get_info_counts_only_active_vehicle_locations(self) -> None:
         load = Mock(id=34, pick_up_latitude=40.0, pick_up_longitude=-75.0, weight=0)
@@ -338,7 +338,6 @@ class LoadDetailInfoTeamFilterTests(unittest.IsolatedAsyncioTestCase):
         info = await service.get_info(34, LoadFilter(radius=170))
 
         self.assertIsNotNone(info)
-        self.assertEqual(info.vehicle_ids, [12, 14])
         self.assertEqual(info.nearest_vehicles_count, 2)
 
     async def test_get_info_applies_vehicle_type_filter_to_type_and_types(self) -> None:

@@ -525,8 +525,6 @@ class LoadDetailService:
         stats_typed_distances: list[int] = []
         current_typed_in_radius_count = 0
         planned_typed_in_radius_count = 0
-        found_vehicle_ids: list[int] = []
-        found_vehicle_id_set: set[int] = set()
 
         for row in vehicle_rows:
             v_lat = float(row.latitude) if row.latitude is not None else None
@@ -590,10 +588,6 @@ class LoadDetailService:
             if has_matching and not is_matching_vehicle:
                 continue
 
-            if row.id not in found_vehicle_id_set:
-                found_vehicle_ids.append(row.id)
-                found_vehicle_id_set.add(row.id)
-
             if curr_in_radius:
                 stats_distances.append(round(d_curr))  # type: ignore[arg-type]
                 current_in_radius_count += 1
@@ -648,7 +642,6 @@ class LoadDetailService:
             nearest_vehicles_count=nearest_vehicles_count,
             miles_out_by_type=miles_out_by_type,
             nearest_vehicles_count_by_type=nearest_vehicles_count_by_type,
-            vehicle_ids=found_vehicle_ids,
         )
 
 
