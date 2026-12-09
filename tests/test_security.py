@@ -224,6 +224,91 @@ class VehicleListServiceTests(unittest.IsolatedAsyncioTestCase):
 
 
 class LoadDetailInfoTeamFilterTests(unittest.IsolatedAsyncioTestCase):
+    async def test_get_info_returns_unique_ids_of_matching_vehicles_in_radius(self) -> None:
+        load = Mock(
+            id=34,
+            pick_up_latitude=40.0,
+            pick_up_longitude=-75.0,
+            vehicle_type="Small Straight",
+            weight=10000,
+        )
+        matching_vehicle = Mock(
+            id=12,
+            latitude=40.1,
+            longitude=-75.0,
+            planned_latitude=40.2,
+            planned_longitude=-75.0,
+            planned_address="planned location",
+            planned_date_time=None,
+            payload_lbs=12000,
+            all_type_names=["Small Straight"],
+        )
+        wrong_type_vehicle = Mock(
+            id=13,
+            latitude=40.1,
+            longitude=-75.0,
+            planned_latitude=None,
+            planned_longitude=None,
+            planned_address=None,
+            planned_date_time=None,
+            payload_lbs=12000,
+            all_type_names=["Large Straight"],
+        )
+        session = Mock()
+        session.scalar = AsyncMock(return_value=load)
+        vehicle_result = Mock()
+        vehicle_result.unique.return_value.all.return_value = [
+            matching_vehicle,
+            wrong_type_vehicle,
+        ]
+        session.scalars = AsyncMock(return_value=vehicle_result)
+
+        user = Mock()
+        user.get_vehicle_team_condition.return_value = true()
+        service = LoadDetailService(session, user, tenant=None)
+
+        info = await service.get_info(
+            34,
+            LoadFilter(radius=170, has_matching_vehicles=True),
+        )
+
+        self.assertIsNotNone(info)
+        self.assertEqual(info.vehicle_ids, [12])
+        self.assertEqual(info.nearest_vehicles_count, 2)
+
+    async def test_get_info_applies_vehicle_type_filter_to_type_and_types(self) -> None:
+        load = Mock(
+            id=34,
+            pick_up_latitude=40.0,
+            pick_up_longitude=-75.0,
+            vehicle_type="Small Straight",
+            weight=10000,
+        )
+        session = Mock()
+        session.scalar = AsyncMock(return_value=load)
+        vehicle_result = Mock()
+        vehicle_result.unique.return_value.all.return_value = []
+        session.scalars = AsyncMock(return_value=vehicle_result)
+
+        user = Mock()
+        user.get_vehicle_team_condition.return_value = true()
+        service = LoadDetailService(session, user, tenant=None)
+
+        await service.get_info(
+            34,
+            LoadFilter(
+                vehicle_type="Small Straight,Large Straight",
+                radius=170,
+                has_matching_vehicles=True,
+            ),
+        )
+
+        vehicle_query = session.scalars.await_args.args[0]
+        sql = str(vehicle_query.compile(compile_kwargs={"literal_binds": True}))
+        self.assertIn("LARGE STRAIGHT", sql)
+        self.assertIn("owner_vehicle_types", sql)
+        self.assertIn("owner_vehicle.type_id", sql)
+
     async def test_get_info_applies_vehicle_list_team_scope_and_type_filters(self) -> None:
         load = Mock(
             id=34,

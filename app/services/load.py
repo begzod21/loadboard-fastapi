@@ -357,7 +357,12 @@ class LoadDetailService:
         )
         has_radius = filters.radius is not None and filters.radius > 0
         has_matching = _is_truthy(filters.has_matching_vehicles)
-        has_type_filter = bool(filters.vehicle_types)
+        has_type_filter = bool(filters.vehicle_type or filters.vehicle_types)
+        requested_vehicle_types = ",".join(
+            value
+            for value in (filters.vehicle_type, filters.vehicle_types)
+            if value
+        )
         is_filtered = (
             has_vehicle_radius
             or has_radius
@@ -499,9 +504,9 @@ class LoadDetailService:
                 )
             if matching_weight > 0:
                 v_query = v_query.where(Vehicle.payload_lbs >= matching_weight)
-        if filters.vehicle_types:
+        if requested_vehicle_types:
             v_query = v_query.where(
-                build_matching_vehicle_type_condition(filters.vehicle_types)
+                build_matching_vehicle_type_condition(requested_vehicle_types)
             )
 
         vehicle_rows = (await self.session.scalars(v_query)).unique().all()
@@ -517,6 +522,8 @@ class LoadDetailService:
         stats_typed_distances: list[int] = []
         current_typed_in_radius_count = 0
         planned_typed_in_radius_count = 0
+        found_vehicle_ids: list[int] = []
+        found_vehicle_id_set: set[int] = set()
 
         for row in vehicle_rows:
             v_lat = float(row.latitude) if row.latitude is not None else None
@@ -574,6 +581,10 @@ class LoadDetailService:
             if has_matching and not is_matching_vehicle:
                 continue
 
+            if row.id not in found_vehicle_id_set:
+                found_vehicle_ids.append(row.id)
+                found_vehicle_id_set.add(row.id)
+
             if curr_in_radius:
                 stats_distances.append(round(d_curr))  # type: ignore[arg-type]
                 current_in_radius_count += 1
@@ -619,7 +630,7 @@ class LoadDetailService:
             if nearest_vehicles_count == 0:
                 return None
 
-        if filters.vehicle_types and nearest_vehicles_count_by_type == 0:
+        if has_type_filter and nearest_vehicles_count_by_type == 0:
             return None
 
         return LoadDetailInfoSchema(
@@ -628,6 +639,7 @@ class LoadDetailService:
             nearest_vehicles_count=nearest_vehicles_count,
             miles_out_by_type=miles_out_by_type,
             nearest_vehicles_count_by_type=nearest_vehicles_count_by_type,
+            vehicle_ids=found_vehicle_ids,
         )
 
 
