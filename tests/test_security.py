@@ -234,6 +234,8 @@ class LoadDetailInfoTeamFilterTests(unittest.IsolatedAsyncioTestCase):
         )
         matching_vehicle = Mock(
             id=12,
+            is_current_location_active=True,
+            is_planned_location_active=True,
             latitude=40.1,
             longitude=-75.0,
             planned_latitude=40.2,
@@ -245,6 +247,8 @@ class LoadDetailInfoTeamFilterTests(unittest.IsolatedAsyncioTestCase):
         )
         wrong_type_vehicle = Mock(
             id=13,
+            is_current_location_active=True,
+            is_planned_location_active=False,
             latitude=40.1,
             longitude=-75.0,
             planned_latitude=None,
@@ -274,6 +278,67 @@ class LoadDetailInfoTeamFilterTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertIsNotNone(info)
         self.assertEqual(info.vehicle_ids, [12])
+        self.assertEqual(info.nearest_vehicles_count, 2)
+
+    async def test_get_info_counts_only_active_vehicle_locations(self) -> None:
+        load = Mock(id=34, pick_up_latitude=40.0, pick_up_longitude=-75.0, weight=0)
+        planned_only_vehicle = Mock(
+            id=12,
+            is_current_location_active=False,
+            is_planned_location_active=True,
+            latitude=40.1,
+            longitude=-75.0,
+            planned_latitude=40.2,
+            planned_longitude=-75.0,
+            planned_address="planned location",
+            planned_date_time=None,
+            payload_lbs=12000,
+            all_type_names=["Small Straight"],
+        )
+        current_only_vehicle = Mock(
+            id=14,
+            is_current_location_active=True,
+            is_planned_location_active=False,
+            latitude=40.1,
+            longitude=-75.0,
+            planned_latitude=40.2,
+            planned_longitude=-75.0,
+            planned_address="planned location",
+            planned_date_time=None,
+            payload_lbs=12000,
+            all_type_names=["Small Straight"],
+        )
+        inactive_vehicle = Mock(
+            id=15,
+            is_current_location_active=False,
+            is_planned_location_active=False,
+            latitude=40.1,
+            longitude=-75.0,
+            planned_latitude=40.2,
+            planned_longitude=-75.0,
+            planned_address="planned location",
+            planned_date_time=None,
+            payload_lbs=12000,
+            all_type_names=["Small Straight"],
+        )
+        session = Mock()
+        session.scalar = AsyncMock(return_value=load)
+        vehicle_result = Mock()
+        vehicle_result.unique.return_value.all.return_value = [
+            planned_only_vehicle,
+            current_only_vehicle,
+            inactive_vehicle,
+        ]
+        session.scalars = AsyncMock(return_value=vehicle_result)
+
+        user = Mock()
+        user.get_vehicle_team_condition.return_value = true()
+        service = LoadDetailService(session, user, tenant=None)
+
+        info = await service.get_info(34, LoadFilter(radius=170))
+
+        self.assertIsNotNone(info)
+        self.assertEqual(info.vehicle_ids, [12, 14])
         self.assertEqual(info.nearest_vehicles_count, 2)
 
     async def test_get_info_applies_vehicle_type_filter_to_type_and_types(self) -> None:
@@ -365,6 +430,8 @@ class LoadDetailInfoTeamFilterTests(unittest.IsolatedAsyncioTestCase):
             )
             vehicle = Mock(
                 id=12,
+                is_current_location_active=False,
+                is_planned_location_active=True,
                 latitude=None,
                 longitude=None,
                 planned_latitude=40.0,
