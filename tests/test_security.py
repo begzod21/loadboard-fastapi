@@ -28,9 +28,10 @@ from sqlalchemy import (
 
 from app.core.security import CurrentUser
 from app.filters.load import LoadFilter
+from app.filters.vehicle import VehicleFilter
 from app.models.vehicle import Vehicle
 from app.services.load import LoadDetailService
-from app.services.vehicle import VehicleListService
+from app.services.vehicle import VehicleListParams, VehicleListService
 
 
 class CoverageSharedTeamFilterTests(unittest.TestCase):
@@ -198,6 +199,48 @@ class CoverageSharedTeamFilterTests(unittest.TestCase):
 
 
 class VehicleListServiceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_plain_load_list_excludes_vehicles_with_a_planned_date_for_asap(self) -> None:
+        user = Mock()
+        user.get_vehicle_team_condition.return_value = true()
+        session = Mock()
+        rows = Mock()
+        rows.unique.return_value.all.return_value = []
+        session.execute = AsyncMock(return_value=rows)
+        session.scalar = AsyncMock(return_value=0)
+
+        service = VehicleListService(session, user)
+        await service._plain_list(
+            VehicleFilter(),
+            VehicleListParams(load_id=34),
+        )
+
+        statement = session.execute.await_args.args[0]
+        sql = str(statement.compile(compile_kwargs={"literal_binds": True}))
+        self.assertIn("planned_date_time IS NULL", sql)
+
+    async def test_distance_load_list_excludes_planned_location_for_asap(self) -> None:
+        user = Mock()
+        user.get_vehicle_team_condition.return_value = true()
+        service = VehicleListService(Mock(), user)
+        service._materialise = AsyncMock(return_value=(0, []))
+
+        await service._distance_list(
+            40.0,
+            -75.0,
+            170,
+            None,
+            [],
+            False,
+            34,
+            VehicleListParams(load_id=34),
+            pickup_date=None,
+            filters=VehicleFilter(),
+        )
+
+        statement = service._materialise.await_args.args[0]
+        sql = str(statement.compile(compile_kwargs={"literal_binds": True}))
+        self.assertIn("planned_date_time IS NULL", sql)
+
     async def test_driver_bid_vehicle_ids_uses_requested_team_scope(self) -> None:
         user = Mock()
         user.get_vehicle_team_condition.return_value = true()
@@ -471,14 +514,11 @@ class LoadDetailInfoTeamFilterTests(unittest.IsolatedAsyncioTestCase):
             (await get_info(planned_date_time=None, pick_up_date=pickup)).nearest_vehicles_count,
             1,
         )
-        self.assertEqual(
-            (
-                await get_info(
-                    planned_date_time=datetime.datetime(2025, 1, 10, 13),
-                    pick_up_date=None,
-                )
-            ).nearest_vehicles_count,
-            1,
+        self.assertIsNone(
+            await get_info(
+                planned_date_time=datetime.datetime(2025, 1, 10, 13),
+                pick_up_date=None,
+            )
         )
 
 

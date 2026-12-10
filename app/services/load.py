@@ -550,8 +550,10 @@ class LoadDetailService:
             )
             planned_date_valid = (
                 row.planned_date_time is None
-                or load.pick_up_date is None
-                or row.planned_date_time <= load.pick_up_date
+                or (
+                    load.pick_up_date is not None
+                    and row.planned_date_time <= load.pick_up_date
+                )
             )
             plan_valid = (
                 bool(row.is_planned_location_active)

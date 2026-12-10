@@ -132,8 +132,10 @@ def build_matching_vehicle_type_condition(matching_vehicle_type: str):
     )
 
 
-def _pickup_date_condition(pickup_date: datetime.datetime):
-    """Vehicles without a planned date are not restricted by the load's pickup date."""
+def _pickup_date_condition(pickup_date: datetime.datetime | None):
+    """ASAP loads only match vehicles without a scheduled planned date."""
+    if pickup_date is None:
+        return Vehicle.planned_date_time.is_(None)
     return or_(
         Vehicle.planned_date_time.is_(None),
         Vehicle.planned_date_time <= pickup_date,
@@ -264,7 +266,11 @@ class VehicleListService:
                 base,
                 Vehicle.payload_lbs >= matching_weight,
             )
-        if pickup_date is not None:
+        if (
+            pickup_date is not None
+            or params.load_id is not None
+            or params.bid_id is not None
+        ):
             base = and_(base, _pickup_date_condition(pickup_date))
         combined = filters.combined()
         where = and_(base, combined) if combined is not None else base
@@ -490,7 +496,7 @@ class VehicleListService:
             Vehicle.planned_address.is_not(None),
             Vehicle.planned_address != "",
         ]
-        if pickup_date is not None:
+        if pickup_date is not None or load_id is not None:
             planned_conditions.append(_pickup_date_condition(pickup_date))
         pln = select(
             Vehicle.id.label("vid"),
