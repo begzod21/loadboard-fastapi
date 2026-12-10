@@ -293,6 +293,7 @@ class VehicleListService:
                 defer(Vehicle.planned_location),
                 selectinload(Vehicle.equipment),
                 selectinload(Vehicle.types),
+                selectinload(Vehicle.dock),
             )
         )
         rows = (await self.session.execute(stmt)).unique().all()
@@ -550,6 +551,7 @@ class VehicleListService:
                     defer(Vehicle.planned_location),
                     selectinload(Vehicle.equipment),
                     selectinload(Vehicle.types),
+                    selectinload(Vehicle.dock),
                 )
             )
         ).unique().all()
