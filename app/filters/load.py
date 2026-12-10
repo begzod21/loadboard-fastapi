@@ -161,7 +161,10 @@ def load_filter_params(
     deliver_to_address: str | None = Query(default=None),
     pick_up_at_state: str | None = Query(default=None),
     deliver_to_state: str | None = Query(default=None),
-    vehicle_type: str | None = Query(default=None),
+    vehicle_type: str | None = Query(
+        default=None,
+        description="Load type; also filters candidate vehicle types in load info.",
+    ),
     vehicle_types: str | None = Query(default=None, description="Vehicle pool by type"),
     distance_type: str | None = Query(default=None),
     distance_mile: float | None = Query(default=None),

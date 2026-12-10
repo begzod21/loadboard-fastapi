@@ -357,7 +357,12 @@ class LoadDetailService:
         )
         has_radius = filters.radius is not None and filters.radius > 0
         has_matching = _is_truthy(filters.has_matching_vehicles)
-        has_type_filter = bool(filters.vehicle_types)
+        has_type_filter = bool(filters.vehicle_type or filters.vehicle_types)
+        requested_vehicle_types = ",".join(
+            value
+            for value in (filters.vehicle_type, filters.vehicle_types)
+            if value
+        )
         is_filtered = (
             has_vehicle_radius
             or has_radius
@@ -435,18 +440,21 @@ class LoadDetailService:
             load_lon,
             radius_miles,
         )
-        loc_cond = None
-        if curr_bbox is not None and plan_bbox is not None:
-            loc_cond = or_(
-                curr_bbox,
+        location_conditions = []
+        if curr_bbox is not None:
+            location_conditions.append(
+                and_(Vehicle.is_current_location_active.is_(True), curr_bbox)
+            )
+        if plan_bbox is not None:
+            location_conditions.append(
                 and_(
+                    Vehicle.is_planned_location_active.is_(True),
                     plan_bbox,
                     Vehicle.planned_address.is_not(None),
                     Vehicle.planned_address != "",
-                ),
+                )
             )
-        elif curr_bbox is not None:
-            loc_cond = curr_bbox
+        loc_cond = or_(*location_conditions) if location_conditions else None
 
         v_query = (
             select(Vehicle)
@@ -499,9 +507,9 @@ class LoadDetailService:
                 )
             if matching_weight > 0:
                 v_query = v_query.where(Vehicle.payload_lbs >= matching_weight)
-        if filters.vehicle_types:
+        if requested_vehicle_types:
             v_query = v_query.where(
-                build_matching_vehicle_type_condition(filters.vehicle_types)
+                build_matching_vehicle_type_condition(requested_vehicle_types)
             )
 
         vehicle_rows = (await self.session.scalars(v_query)).unique().all()
@@ -534,14 +542,20 @@ class LoadDetailService:
             v_payload = float(row.payload_lbs) if row.payload_lbs is not None else None
             v_type_names = row.all_type_names
 
-            curr_valid = v_lat is not None and v_lon is not None and (v_lat != 0 or v_lon != 0)
+            curr_valid = (
+                bool(row.is_current_location_active)
+                and v_lat is not None
+                and v_lon is not None
+                and (v_lat != 0 or v_lon != 0)
+            )
             planned_date_valid = (
                 row.planned_date_time is None
                 or load.pick_up_date is None
                 or row.planned_date_time <= load.pick_up_date
             )
             plan_valid = (
-                v_plat is not None
+                bool(row.is_planned_location_active)
+                and v_plat is not None
                 and v_plon is not None
                 and (v_plat != 0 or v_plon != 0)
                 and bool(row.planned_address and row.planned_address.strip())
@@ -619,7 +633,7 @@ class LoadDetailService:
             if nearest_vehicles_count == 0:
                 return None
 
-        if filters.vehicle_types and nearest_vehicles_count_by_type == 0:
+        if has_type_filter and nearest_vehicles_count_by_type == 0:
             return None
 
         return LoadDetailInfoSchema(
