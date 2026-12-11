@@ -52,12 +52,15 @@ async def model_info(
     user: CurrentUser = Depends(get_current_user),
 ) -> ModelInfo:
     del session, user
-    pricer: Pricer | None = getattr(request.app.state, "pricer", None)
     version = model_version(settings.pricing_models_dir)
+    try:
+        pricer = get_pricer(request)
+    except HTTPException:
+        return ModelInfo(loaded=False, version=version, trained_until=None)
     return ModelInfo(
-        loaded=pricer is not None or version is not None,
-        version=pricer.version if pricer is not None else version,
-        trained_until=pricer.trained_until.isoformat() if pricer is not None else None,
+        loaded=True,
+        version=pricer.version,
+        trained_until=pricer.trained_until.isoformat(),
     )
 
 
