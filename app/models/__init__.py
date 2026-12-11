@@ -9,6 +9,7 @@ from .load import (
     load_vehicle_teams,
 )
 from .vehicle import (
+    Dock,
     Driver,
     Equipment,
     OwnerCompany,
@@ -28,6 +29,7 @@ __all__ = [
     "load_is_read_users",
     "load_pinned_users",
     "load_vehicle_teams",
+    "Dock",
     "Driver",
     "Equipment",
     "OwnerCompany",

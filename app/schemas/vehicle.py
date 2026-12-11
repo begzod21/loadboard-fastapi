@@ -71,6 +71,7 @@ class VehicleSchema(BaseModel):
     payload_lbs: float | None = None
     door_width: float | None = None
     door_height: float | None = None
+    dock_height: str | None = None
 
     location_type: str | None = None
     planned_address: str | None = None
@@ -182,6 +183,7 @@ class VehicleSchema(BaseModel):
             payload_lbs=vehicle.payload_lbs,
             door_width=vehicle.door_width,
             door_height=vehicle.door_height,
+            dock_height=", ".join(dock.name for dock in vehicle.dock if dock.name) or None,
             location_type=location_type,
             planned_address=vehicle.planned_address,
             planned_date_time=vehicle.planned_date_time,

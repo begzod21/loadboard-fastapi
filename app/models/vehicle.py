@@ -36,6 +36,13 @@ vehicle_types = Table(
     Column("vehicletype_id", ForeignKey("handbk_vehicletype.id"), primary_key=True),
 )
 
+vehicle_docks = Table(
+    "owner_vehicle_dock",
+    Base.metadata,
+    Column("vehicle_id", ForeignKey("owner_vehicle.id"), primary_key=True),
+    Column("dock_id", ForeignKey("handbk_dock.id"), primary_key=True),
+)
+
 
 class Equipment(Base):
     __tablename__ = "handbk_equipment"
@@ -50,6 +57,13 @@ class VehicleType(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     name: Mapped[str | None] = mapped_column(String(255))
+
+
+class Dock(Base):
+    __tablename__ = "handbk_dock"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(255))
 
 
 class Team(Base):
@@ -172,6 +186,9 @@ class Vehicle(Base):
     team: Mapped[Team | None] = relationship(lazy="joined")
     equipment: Mapped[list[Equipment]] = relationship(
         secondary=vehicle_equipment, lazy="selectin"
+    )
+    dock: Mapped[list[Dock]] = relationship(
+        secondary=vehicle_docks, lazy="selectin"
     )
 
     @property
