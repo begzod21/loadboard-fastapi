@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from pydantic import BaseModel
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -44,6 +46,12 @@ class Settings(BaseSettings):
     SECRET_KEY: str = ""
     jwt_algorithm: str = "HS256"
 
+    # --- Price suggestion ---
+    # Versioned model bundles (``current`` names the active version).
+    PRICING_MODELS_DIR: str = "models/pricing"
+    # Optional EIA weekly fuel CSV (week,kind,region,price). Without it a flat price is used.
+    PRICING_FUEL_CSV: str | None = None
+
     URL_POST_WEBSOCKET: str = "http://localhost/v1/ws"
     TOKEN_WEBSOCKET: str = ""
     WEBSOCKET_UNIX_SOCKET: str = "/run/tms-websocket.sock"
@@ -71,6 +79,10 @@ class Settings(BaseSettings):
         extra="ignore",
         case_sensitive=False,
     )
+
+    @property
+    def pricing_models_dir(self) -> Path:
+        return Path(self.PRICING_MODELS_DIR)
 
     @property
     def cors_origin_list(self) -> list[str]:

@@ -4,6 +4,7 @@ uvicorn[standard]
 pydantic-settings
 redis
 SQLAlchemy
+greenlet
 asyncpg
 requests
 psycopg2-binary
@@ -13,3 +14,8 @@ httpx
 PyJWT
 orjson
 GeoAlchemy2
+# --- Price prediction (ported from atrek_price_predict) ---
+numpy
+pandas
+catboost
+scikit-learn
