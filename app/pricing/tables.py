@@ -44,7 +44,12 @@ def _places_from(points: pd.DataFrame) -> Places:
     )
 
 
-async def _load_points(conn: AsyncConnection, schema: str) -> list[dict[str, object]]:
+async def _load_points(
+    conn: AsyncConnection,
+    schema: str,
+    since: datetime | None = None,
+    limit: int | None = None,
+) -> list[dict[str, object]]:
     await use_schema(conn, schema)
     columns = await table_columns(conn, schema, "load_load")
     if not columns:
@@ -53,6 +58,16 @@ async def _load_points(conn: AsyncConnection, schema: str) -> list[dict[str, obj
     def col(name: str, alias: str, sql_type: str) -> str:
         return f'"{name}" AS {alias}' if name in columns else f"NULL::{sql_type} AS {alias}"
 
+    conditions = ["TRUE"]
+    params: dict[str, object] = {}
+    if "is_deleted" in columns:
+        conditions.append("NOT is_deleted")
+    if since is not None and "received_date" in columns:
+        conditions.append("received_date >= :since")
+        params["since"] = since
+    order = "ORDER BY received_date DESC NULLS LAST" if "received_date" in columns else ""
+    if limit is not None:
+        params["limit"] = int(limit)
     sql = f"""
         SELECT
             {col("pick_up_zip", "origin_zip", "text")},
@@ -64,16 +79,23 @@ async def _load_points(conn: AsyncConnection, schema: str) -> list[dict[str, obj
             {col("deliver_to_latitude", "destination_lat", "double precision")},
             {col("deliver_to_longitude", "destination_lon", "double precision")}
         FROM load_load
-        WHERE {"NOT is_deleted" if "is_deleted" in columns else "TRUE"}
+        WHERE {' AND '.join(conditions)}
+        {order}
+        {"LIMIT :limit" if limit is not None else ""}
     """
-    return [dict(row) for row in (await conn.execute(text(sql))).mappings()]
+    return [dict(row) for row in (await conn.execute(text(sql), params)).mappings()]
 
 
-async def build_places(conn: AsyncConnection, schemas: Iterable[str]) -> Places:
+async def build_places(
+    conn: AsyncConnection,
+    schemas: Iterable[str],
+    since: datetime | None = None,
+    max_loads: int | None = None,
+) -> Places:
     frames: list[pd.DataFrame] = []
     for schema in schemas:
         try:
-            raw = pd.DataFrame(await _load_points(conn, schema))
+            raw = pd.DataFrame(await _load_points(conn, schema, since=since, limit=max_loads))
             if raw.empty:
                 continue
             for end in END:
@@ -120,7 +142,12 @@ def build_fuel(csv_path: Path | None, end: datetime | None = None) -> Fuel:
     return default_fuel(end=end)
 
 
-async def _loads_frame(conn: AsyncConnection, schema: str) -> pd.DataFrame:
+async def _loads_frame(
+    conn: AsyncConnection,
+    schema: str,
+    since: datetime | None = None,
+    limit: int | None = None,
+) -> pd.DataFrame:
     await use_schema(conn, schema)
     columns = await table_columns(conn, schema, "load_load")
     if not columns or "received_date" not in columns:
@@ -129,6 +156,15 @@ async def _loads_frame(conn: AsyncConnection, schema: str) -> pd.DataFrame:
     def col(name: str, sql_type: str) -> str:
         return f'"{name}"' if name in columns else f"NULL::{sql_type}"
 
+    conditions = ["received_date IS NOT NULL"]
+    params: dict[str, object] = {}
+    if "is_deleted" in columns:
+        conditions.append("NOT is_deleted")
+    if since is not None:
+        conditions.append("received_date >= :since")
+        params["since"] = since
+    if limit is not None:
+        params["limit"] = int(limit)
     sql = f"""
         SELECT
             extract(epoch FROM received_date)::bigint AS posted_ts,
@@ -139,9 +175,11 @@ async def _loads_frame(conn: AsyncConnection, schema: str) -> pd.DataFrame:
             {col("vehicle_type", "text")} AS vehicle_type,
             {col("miles", "double precision")} AS miles
         FROM load_load
-        WHERE received_date IS NOT NULL {"AND NOT is_deleted" if "is_deleted" in columns else ""}
+        WHERE {' AND '.join(conditions)}
+        ORDER BY received_date DESC
+        {"LIMIT :limit" if limit is not None else ""}
     """
-    frame = pd.DataFrame([dict(row) for row in (await conn.execute(text(sql))).mappings()])
+    frame = pd.DataFrame([dict(row) for row in (await conn.execute(text(sql), params)).mappings()])
     if frame.empty:
         return frame
     frame["klass"] = frame.vehicle_type.map(vehicle_class)
@@ -254,17 +292,23 @@ def _nearest_states(places: Places, spots: pd.DataFrame) -> pd.Series:
 
 
 async def build_zones(
-    conn: AsyncConnection, schemas: Iterable[str], places: Places, now: datetime
+    conn: AsyncConnection,
+    schemas: Iterable[str],
+    places: Places,
+    now: datetime,
+    since: datetime | None = None,
+    max_loads: int | None = None,
+    trucks_days: int = TRUCKS_HISTORY_DAYS,
 ) -> Zones:
     feed_parts = []
     truck_parts = []
-    since = now - timedelta(days=TRUCKS_HISTORY_DAYS)
+    truck_since = now - timedelta(days=trucks_days)
     for schema in schemas:
         try:
-            loads = await _loads_frame(conn, schema)
+            loads = await _loads_frame(conn, schema, since=since, limit=max_loads)
             if not loads.empty:
                 feed_parts.append(loads)
-            spots = await _idle_trucks(conn, schema, since)
+            spots = await _idle_trucks(conn, schema, truck_since)
             if not spots.empty:
                 spots = spots[spots.on_order == False].drop_duplicates(  # noqa: E712
                     ["vehicle_id", "day_ts"], keep="last"

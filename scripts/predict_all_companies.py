@@ -74,7 +74,9 @@ COLUMNS = [
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--schemas", help="comma-separated schema names; default: every company")
+    parser.add_argument("--schemas", help="comma-separated schema names; default: active companies")
+    parser.add_argument("--all-companies", action="store_true", help="ignore the company status filter")
+    parser.add_argument("--active-status", default="active", help="value of company_company.status to keep")
     parser.add_argument("--models-dir", help=f"default: {settings.pricing_models_dir}")
     parser.add_argument("--output", default="pricing_predictions.csv", help="CSV output path")
     parser.add_argument("--limit", type=int, default=0, help="max loads per company (0 = all)")
@@ -115,10 +117,17 @@ async def predict(args: argparse.Namespace) -> dict:
     summary: dict[str, dict] = {}
     try:
         async with engine.connect() as conn:
-            schemas = await list_tenants(conn, settings.tenant_table)
+            schemas = await list_tenants(
+                conn,
+                settings.tenant_table,
+                active_only=not args.all_companies and not bool(args.schemas),
+                active_status=args.active_status,
+            )
         if args.schemas:
             wanted = {name.strip() for name in args.schemas.split(",") if name.strip()}
             schemas = [schema for schema in schemas if schema in wanted]
+        if not schemas:
+            raise SystemExit("no company schemas matched; try --all-companies or --active-status <value>")
 
         now = datetime.now(UTC)
         for schema in schemas:

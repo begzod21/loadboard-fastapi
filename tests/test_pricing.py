@@ -309,3 +309,18 @@ def test_label_thresholds_can_be_relaxed() -> None:
     assert datetime.datetime.fromtimestamp(strict["dzx"], datetime.UTC).date() == datetime.date(2026, 2, 1)
     relaxed = labeled_from(frame, min_month_win_rate=0.001)
     assert datetime.datetime.fromtimestamp(relaxed["dzx"], datetime.UTC).date() == datetime.date(2026, 1, 1)
+
+
+def test_bids_sql_caps_newest_bids() -> None:
+    from app.pricing.extract import _bids_sql
+
+    columns = {"id", "load_id", "broker_price", "created_at", "is_deleted"}
+    sql = _bids_sql({"id", "miles", "received_date"}, columns, None, since=True, limited=True)
+    assert "WITH recent" in sql
+    assert "b0.created_at >= :since" in sql
+    assert "LIMIT :limit" in sql
+    assert "JOIN recent r ON r.id = b.id" in sql
+
+    unlimited = _bids_sql({"id", "miles"}, {"id", "load_id", "broker_price", "created_at"}, None)
+    assert ":since" not in unlimited
+    assert "LIMIT :limit" not in unlimited

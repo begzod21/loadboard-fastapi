@@ -167,12 +167,21 @@ def driver_share(driver: pd.Series, price: pd.Series) -> pd.Series:
     return driver.where((driver >= DRIVER_SHARE * price) & (driver < price))
 
 
-async def read_bids(conn: AsyncConnection, schemas: Iterable[str]) -> pd.DataFrame:
-    """Concat the bid facts of every company schema, skipping schemas that cannot be read."""
+async def read_bids(
+    conn: AsyncConnection,
+    schemas: Iterable[str],
+    since: object | None = None,
+    max_bids: int | None = None,
+) -> pd.DataFrame:
+    """Concat the bid facts of every company schema, skipping schemas that cannot be read.
+
+    ``since`` and ``max_bids`` are passed to the extractor: only newer bids and at most
+    ``max_bids`` newest bids per company.
+    """
     frames: list[pd.DataFrame] = []
     for schema in schemas:
         try:
-            frame = pd.DataFrame(await extract_bids(conn, schema))
+            frame = pd.DataFrame(await extract_bids(conn, schema, since=since, limit=max_bids))
         except Exception as error:  # noqa: BLE001 - one broken schema must not stop the rest
             await conn.rollback()
             print(f"skipping {schema}: {str(error).splitlines()[0]}")
@@ -313,8 +322,10 @@ async def load_training_frame(
     force_labels: bool = False,
     min_month_loads: int = MIN_MONTH_LOADS,
     min_month_win_rate: float = MIN_MONTH_WIN_RATE,
+    since: object | None = None,
+    max_bids: int | None = None,
 ) -> pd.DataFrame:
-    bids = await read_bids(conn, schemas)
+    bids = await read_bids(conn, schemas, since=since, max_bids=max_bids)
     return build_dataset(
         prepare(
             bids,

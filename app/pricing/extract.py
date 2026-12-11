@@ -67,9 +67,45 @@ async def table_exists(conn: AsyncConnection, schema: str, table: str) -> bool:
     return value is not None
 
 
-async def list_tenants(conn: AsyncConnection, table: str) -> list[str]:
-    """Company schemas from the shared company table, in a stable order."""
+async def _company_columns(conn: AsyncConnection, table: str) -> set[str]:
+    """Columns of the shared company table, whatever schema it lives in."""
+    rows = await conn.execute(
+        text("SELECT table_schema FROM information_schema.tables WHERE table_name = :table"),
+        {"table": table},
+    )
+    schemas = {row[0] for row in rows}
+    schema = "public" if "public" in schemas else next(iter(schemas), None)
+    return await table_columns(conn, schema, table) if schema else set()
+
+
+async def list_tenants(
+    conn: AsyncConnection,
+    table: str,
+    active_only: bool = True,
+    active_status: str = "active",
+) -> list[str]:
+    """Company schemas from the shared company table, in a stable order.
+
+    ``active_only`` filters on ``status`` when the table has it (case-insensitive),
+    otherwise on ``is_active``/``is_deleted``. Pass ``False`` to include every company.
+    """
     safe_table(table)
+    columns = await _company_columns(conn, table)
+    filters = [
+        "c.schema_name IS NOT NULL",
+        "c.schema_name <> ''",
+        "c.schema_name NOT IN ('public', 'information_schema', 'pg_catalog')",
+    ]
+    params: dict[str, Any] = {}
+    if active_only:
+        if "status" in columns:
+            filters.append("lower(c.status::text) = lower(:active_status)")
+            params["active_status"] = active_status
+        elif "is_active" in columns:
+            filters.append("c.is_active IS TRUE")
+        elif "is_deleted" in columns:
+            filters.append("c.is_deleted IS NOT TRUE")
+
     # Only schemas that actually hold a load board: company_company can also list
     # placeholders such as ``public`` that have no load tables.
     rows = await conn.execute(
@@ -77,10 +113,9 @@ async def list_tenants(conn: AsyncConnection, table: str) -> list[str]:
             f'SELECT DISTINCT c.schema_name FROM "{table}" c '
             "JOIN information_schema.tables t "
             "  ON t.table_schema = c.schema_name AND t.table_name = 'load_load' "
-            "WHERE c.schema_name IS NOT NULL AND c.schema_name <> '' "
-            "  AND c.schema_name NOT IN ('public', 'information_schema', 'pg_catalog') "
-            "ORDER BY c.schema_name"
-        )
+            f"WHERE {' AND '.join(filters)} ORDER BY c.schema_name"
+        ),
+        params,
     )
     return [safe_schema(row[0]) for row in rows]
 
@@ -89,7 +124,14 @@ def _optional(columns: set[str], table: str, name: str, sql_type: str) -> str:
     return f'{table}."{name}"' if name in columns else f"NULL::{sql_type}"
 
 
-def _bids_sql(load_columns: set[str], bid_columns: set[str], order_columns: set[str] | None) -> str:
+def _bids_sql(
+    load_columns: set[str],
+    bid_columns: set[str],
+    order_columns: set[str] | None,
+    *,
+    since: bool = False,
+    limited: bool = False,
+) -> str:
     nearby = "nearest_vehicles_count_by_type" if "nearest_vehicles_count_by_type" in load_columns else "nearest_vehicles_count"
     if order_columns is not None:
         order_ts = (
@@ -113,7 +155,23 @@ def _bids_sql(load_columns: set[str], bid_columns: set[str], order_columns: set[
         order_join = ""
         order_id = "NULL::integer"
 
+    recent_filters = []
+    if "is_deleted" in bid_columns:
+        recent_filters.append("NOT b0.is_deleted")
+    recent_filters.append("b0.created_at IS NOT NULL")
+    if since:
+        recent_filters.append("b0.created_at >= :since")
+    recent_limit = "LIMIT :limit" if limited else ""
+    recent = f"""WITH recent AS (
+        SELECT b0.id
+        FROM {BID} b0
+        WHERE {' AND '.join(recent_filters)}
+        ORDER BY b0.created_at DESC
+        {recent_limit}
+    )"""
+
     return f"""
+        {recent}
         SELECT
             b.id AS bid_id,
             b.load_id,
@@ -149,6 +207,7 @@ def _bids_sql(load_columns: set[str], bid_columns: set[str], order_columns: set[
             {_optional(load_columns, "l", "delivery_date_raw", "text")} AS delivery_raw,
             {_optional(load_columns, "l", "posted_amount", "text")} AS posted_amount
         FROM {BID} b
+        JOIN recent r ON r.id = b.id
         JOIN {LOAD} l ON l.id = b.load_id
         {order_join}
         WHERE {"NOT b.is_deleted AND " if "is_deleted" in bid_columns else ""}b.created_at IS NOT NULL
@@ -156,8 +215,17 @@ def _bids_sql(load_columns: set[str], bid_columns: set[str], order_columns: set[
     """
 
 
-async def extract_bids(conn: AsyncConnection, schema: str) -> list[dict[str, Any]]:
-    """One row per non-deleted bid joined with its load and (optionally) its confirmed order."""
+async def extract_bids(
+    conn: AsyncConnection,
+    schema: str,
+    since: Any | None = None,
+    limit: int | None = None,
+) -> list[dict[str, Any]]:
+    """One row per non-deleted bid joined with its load and (optionally) its confirmed order.
+
+    ``since`` keeps only newer bids; ``limit`` keeps only the newest N bids for the
+    company. Both protect training from scanning years of history on every tenant.
+    """
     schema = safe_schema(schema)
     await use_schema(conn, schema)
     load_columns = await table_columns(conn, schema, LOAD)
@@ -173,11 +241,56 @@ async def extract_bids(conn: AsyncConnection, schema: str) -> list[dict[str, Any
     if order_columns is not None and not {"id", "load_id"} <= order_columns:
         order_columns = None
 
-    sql = _bids_sql(load_columns, bid_columns, order_columns)
-    rows = await conn.execute(text(sql))
+    params: dict[str, Any] = {}
+    if since is not None:
+        params["since"] = since
+    if limit is not None:
+        params["limit"] = int(limit)
+    sql = _bids_sql(
+        load_columns,
+        bid_columns,
+        order_columns,
+        since=since is not None,
+        limited=limit is not None,
+    )
+    rows = await conn.execute(text(sql), params)
     return [{"tenant": schema, **row} for row in rows.mappings()]
 
 
-async def select_tenants(conn: AsyncConnection, table: str, only: list[str] | None = None) -> list[str]:
-    tenants = await list_tenants(conn, table)
+async def select_tenants(
+    conn: AsyncConnection,
+    table: str,
+    only: list[str] | None = None,
+    active_only: bool = True,
+    active_status: str = "active",
+) -> list[str]:
+    tenants = await list_tenants(conn, table, active_only=active_only, active_status=active_status)
     return [schema for schema in tenants if not only or schema in set(only)]
+
+
+async def schema_counts(
+    conn: AsyncConnection, schema: str, since: Any | None = None
+) -> dict[str, int | None]:
+    """Bids, loads and orders of one company inside the window, for a pre-training report."""
+    schema = safe_schema(schema)
+    await use_schema(conn, schema)
+
+    async def count(table: str, date_column: str | None) -> int | None:
+        columns = await table_columns(conn, schema, table)
+        if not columns:
+            return None
+        where = []
+        params: dict[str, Any] = {}
+        if "is_deleted" in columns:
+            where.append("NOT is_deleted")
+        if since is not None and date_column and date_column in columns:
+            where.append(f"{date_column} >= :since")
+            params["since"] = since
+        clause = f" WHERE {' AND '.join(where)}" if where else ""
+        return int(await conn.scalar(text(f"SELECT count(*) FROM {table}{clause}"), params))
+
+    return {
+        "bids": await count(BID, "created_at"),
+        "loads": await count(LOAD, "received_date"),
+        "orders": await count(ORDER, "created_at"),
+    }

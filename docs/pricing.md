@@ -75,6 +75,9 @@ curl -X POST https://acme.example/app/api/price/predict \
 ## Обучение
 
 ```bash
+# сколько данных у активных компаний (ставки/грузы/заказы за окно)
+python scripts/train_price_model.py --stats
+
 # бэктест на последних 75 днях, без сохранения
 python scripts/train_price_model.py --dry-run
 
@@ -119,6 +122,42 @@ python scripts/train_price_model.py --schemas dzx --min-wins 20 \
 Бэктест — только отчёт: если в отложенном периоде не хватает выигрышей, он
 помечается `skipped`, а финальная модель всё равно учится на всей истории.
 Схемы без таблицы `load_load` (например, `public`) в список компаний не попадают.
+
+## Компании, окно и лимиты
+
+По умолчанию берутся только **активные** компании: `status` в `company_company`
+сравнивается с `active` без учёта регистра. Если колонки `status` нет, используется
+`is_active` или `is_deleted`.
+
+| Флаг | По умолчанию | Что делает |
+| --- | --- | --- |
+| `--all-companies` | выкл. | не фильтровать по статусу |
+| `--active-status` | `active` | значение `status` для активных |
+| `--since-days` | `365` | только ставки за последний год; `0` — вся история |
+| `--max-bids-per-company` | `100000` | самые новые ставки на компанию; `0` — без лимита |
+| `--zones-days` | `120` | окно ленты грузов для зон |
+| `--places-days` | `365` | окно грузов для индексов |
+| `--max-loads-per-company` | `200000` | сколько грузов сканировать на компанию для зон/индексов |
+| `--trucks-days` | `180` | история стоянок машин для зон |
+
+Если указан `--schemas`, фильтр по статусу не применяется: явно выбранную компанию
+можно обучить всегда.
+
+Ориентиры: для нормальной модели нужно хотя бы ~5–10 тысяч грузов со ставкой и
+50 размеченных выигрышей на компанию; лучше десятки тысяч ставок. Если 42 компании
+всё ещё долго считаются, начните с
+`--since-days 180 --max-bids-per-company 50000 --max-loads-per-company 100000`.
+
+Для скорости полезны индексы в каждой схеме:
+
+```sql
+CREATE INDEX IF NOT EXISTS ix_load_bid_created_at
+  ON <schema>.load_bid (created_at DESC) WHERE NOT is_deleted;
+CREATE INDEX IF NOT EXISTS ix_load_load_received
+  ON <schema>.load_load (received_date DESC) WHERE NOT is_deleted;
+CREATE INDEX IF NOT EXISTS ix_load_confirmed_load
+  ON <schema>.load_confirmedload (load_id);
+```
 
 ## Предсказание по всем компаниям
 

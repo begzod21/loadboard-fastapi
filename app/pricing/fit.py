@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -290,6 +290,12 @@ async def train_model(
     min_wins: int = 50,
     min_month_loads: int = MIN_MONTH_LOADS,
     min_month_win_rate: float = MIN_MONTH_WIN_RATE,
+    since_days: int = 365,
+    max_bids_per_company: int | None = 100_000,
+    zones_days: int = 120,
+    places_days: int = 365,
+    max_loads_per_company: int | None = 200_000,
+    trucks_days: int = 180,
 ) -> dict[str, Any]:
     """Build the dataset, optionally backtest, fit the final model and point ``current`` at it.
 
@@ -299,10 +305,24 @@ async def train_model(
     """
     if allow_small:
         holdout_days = 0
+    now_dt = datetime.now(UTC)
+    since = now_dt - timedelta(days=since_days) if since_days > 0 else None
+    zones_since = now_dt - timedelta(days=zones_days) if zones_days > 0 else None
+    places_since = now_dt - timedelta(days=places_days) if places_days > 0 else None
     async with engine.connect() as conn:
-        places = await build_places(conn, schemas)
-        fuel = build_fuel(fuel_csv)
-        zones = await build_zones(conn, schemas, places, datetime.now(UTC))
+        places = await build_places(
+            conn, schemas, since=places_since, max_loads=max_loads_per_company
+        )
+        fuel = build_fuel(fuel_csv, end=now_dt)
+        zones = await build_zones(
+            conn,
+            schemas,
+            places,
+            now_dt,
+            since=zones_since,
+            max_loads=max_loads_per_company,
+            trucks_days=trucks_days,
+        )
         dataset = await load_training_frame(
             conn,
             schemas,
@@ -311,6 +331,8 @@ async def train_model(
             force_labels=allow_small,
             min_month_loads=min_month_loads,
             min_month_win_rate=min_month_win_rate,
+            since=since,
+            max_bids=max_bids_per_company,
         )
 
     frame, wins = read(dataset)
@@ -322,7 +344,15 @@ async def train_model(
         "schemas": list(schemas),
         "loads": len(frame),
         "wins": int(frame.won.sum()),
-        "trained_until": datetime.fromtimestamp(now, UTC).isoformat(),
+        "trained_until": datetime.fromtimestamp(float(frame.bid_ts.max()), UTC).isoformat(),
+        "limits": {
+            "since_days": since_days,
+            "max_bids_per_company": max_bids_per_company,
+            "zones_days": zones_days,
+            "places_days": places_days,
+            "max_loads_per_company": max_loads_per_company,
+            "trucks_days": trucks_days,
+        },
     }
     if allow_small:
         report["allow_small"] = True
