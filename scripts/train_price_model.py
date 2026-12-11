@@ -24,6 +24,7 @@ if str(ROOT) not in sys.path:
 from sqlalchemy.ext.asyncio import create_async_engine  # noqa: E402
 
 from app.core.config import settings  # noqa: E402
+from app.pricing.dataset import prepare, read_bids  # noqa: E402
 from app.pricing.extract import list_tenants, schema_counts  # noqa: E402
 from app.pricing.fit import train_model, write_report  # noqa: E402
 
@@ -60,6 +61,11 @@ def parse_args() -> argparse.Namespace:
         help="demo/smoke run: label every company, skip holdout, need one win",
     )
     parser.add_argument("--stats", action="store_true", help="print bids/loads/orders per company and exit")
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="build the bid table with the limits and print per-company labeled wins, then exit",
+    )
     parser.add_argument("--report", help="also write the JSON report to this file")
     return parser.parse_args()
 
@@ -106,10 +112,40 @@ async def run(args: argparse.Namespace) -> dict:
                     "no company schemas matched; try --all-companies or --active-status <value>"
                 )
 
+            since = datetime.now(UTC) - timedelta(days=args.since_days) if args.since_days > 0 else None
             if args.stats:
-                since = datetime.now(UTC) - timedelta(days=args.since_days) if args.since_days > 0 else None
                 months = max(1, round(args.since_days / 30)) if args.since_days > 0 else 1
                 return {"schemas": schemas, "stats": await collect_stats(conn, schemas, since, months)}
+
+            if args.check:
+                bids = await read_bids(
+                    conn, schemas, since=since, max_bids=args.max_bids_per_company or None
+                )
+                loads = prepare(
+                    bids,
+                    min_month_loads=args.min_month_loads,
+                    min_month_win_rate=args.min_month_win_rate,
+                )
+                frame = loads.assign(labeled_win=loads.won & loads.labeled)
+                stats = frame.groupby("tenant").agg(
+                    loads=("won", "size"),
+                    wins=("won", "sum"),
+                    labeled_wins=("labeled_win", "sum"),
+                )
+                print(stats.to_string())
+                print(
+                    f"\nloads: {len(loads)}, wins: {int(loads.won.sum())}, "
+                    f"labeled wins: {int(frame.labeled_win.sum())}"
+                )
+                return {
+                    "schemas": schemas,
+                    "check": {
+                        "loads": len(loads),
+                        "wins": int(loads.won.sum()),
+                        "labeled_wins": int(frame.labeled_win.sum()),
+                        "by_company": stats.to_dict(orient="index"),
+                    },
+                }
 
         models_dir = Path(args.models_dir) if args.models_dir else settings.pricing_models_dir
         fuel_csv = Path(args.fuel_csv) if args.fuel_csv else (
@@ -149,6 +185,9 @@ def main() -> None:
     except RuntimeError as error:
         raise SystemExit(f"training stopped: {error}") from None
     if "stats" in report:
+        return
+    if "check" in report:
+        print(json.dumps(report, indent=2, ensure_ascii=False, default=str))
         return
     print(json.dumps(report, indent=2, ensure_ascii=False, default=str))
     if report.get("allow_small"):
