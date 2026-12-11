@@ -21,7 +21,7 @@ import pandas as pd
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from .baseline import Baseline, fit_baseline, log_baseline
-from .dataset import load_training_frame
+from .dataset import MIN_MONTH_LOADS, MIN_MONTH_WIN_RATE, load_training_frame
 from .features import CATEGORICAL, COLUMNS, MARGIN_COLUMNS, MARKET_COLUMNS, WIN_COLUMNS
 from .fuel import Fuel
 from .geo import Places
@@ -152,15 +152,17 @@ def fit_pricer(
     won = train[train.won & train.labeled]
     if won.empty:
         raise RuntimeError(
-            "no labeled wins: a company-month counts only with >=300 bids and >=1% wins. "
-            "Per company:\n" + label_summary(train) +
-            "\nFor a demo/smoke run pass --allow-small."
+            "no labeled wins: a company-month counts only when it reaches the labeling "
+            "threshold (by default >=300 bids and >=1% wins). Per company:\n"
+            + label_summary(train)
+            + "\nLower --min-month-loads/--min-month-win-rate, or pass --allow-small for a demo run."
         )
     if len(won) < min_wins:
         raise RuntimeError(
             f"only {len(won)} labeled wins (need {min_wins}). Per company:\n"
             + label_summary(train)
-            + "\nFor a demo/smoke run pass --allow-small."
+            + "\nPass --min-wins, lower --min-month-loads/--min-month-win-rate, "
+            "or use --allow-small for a demo run."
         )
 
     baseline = fit_baseline(train, weights(train, now))
@@ -285,6 +287,9 @@ async def train_model(
     dry_run: bool = False,
     holdout_days: int = HOLDOUT_DAYS,
     allow_small: bool = False,
+    min_wins: int = 50,
+    min_month_loads: int = MIN_MONTH_LOADS,
+    min_month_win_rate: float = MIN_MONTH_WIN_RATE,
 ) -> dict[str, Any]:
     """Build the dataset, optionally backtest, fit the final model and point ``current`` at it.
 
@@ -298,7 +303,15 @@ async def train_model(
         places = await build_places(conn, schemas)
         fuel = build_fuel(fuel_csv)
         zones = await build_zones(conn, schemas, places, datetime.now(UTC))
-        dataset = await load_training_frame(conn, schemas, fuel, zones, force_labels=allow_small)
+        dataset = await load_training_frame(
+            conn,
+            schemas,
+            fuel,
+            zones,
+            force_labels=allow_small,
+            min_month_loads=min_month_loads,
+            min_month_win_rate=min_month_win_rate,
+        )
 
     frame, wins = read(dataset)
     now = float(frame.bid_ts.max())
@@ -315,18 +328,31 @@ async def train_model(
         report["allow_small"] = True
         report["warning"] = "demo-sized dataset: the model is for checking the pipeline, not for pricing"
 
-    min_wins = 1 if allow_small else 50
+    min_wins = 1 if allow_small else min_wins
+    report["min_wins"] = min_wins
+    report["min_month_loads"] = min_month_loads
+    report["min_month_win_rate"] = min_month_win_rate
     if holdout_days > 0:
         cutoff = now - holdout_days * DAY
         train = frame[frame.bid_ts < cutoff].reset_index(drop=True)
         test = frame[frame.bid_ts >= cutoff].reset_index(drop=True)
         if not train.empty and not test.empty:
-            backtest = fit_pricer(train, wins, cutoff, "backtest", tables, min_wins=min_wins)
-            report["holdout"] = {
-                "train_until": datetime.fromtimestamp(cutoff, UTC).date().isoformat(),
-                "train_loads": len(train),
-                **evaluate(backtest, test),
-            }
+            # The holdout is a sanity check: on a small company it may not have enough
+            # wins of its own. That must not stop the final model on the full history.
+            try:
+                backtest = fit_pricer(train, wins, cutoff, "backtest", tables, min_wins=min_wins)
+            except RuntimeError as error:
+                report["holdout"] = {
+                    "train_until": datetime.fromtimestamp(cutoff, UTC).date().isoformat(),
+                    "train_loads": len(train),
+                    "skipped": str(error).splitlines()[0],
+                }
+            else:
+                report["holdout"] = {
+                    "train_until": datetime.fromtimestamp(cutoff, UTC).date().isoformat(),
+                    "train_loads": len(train),
+                    **evaluate(backtest, test),
+                }
 
     if dry_run:
         return report

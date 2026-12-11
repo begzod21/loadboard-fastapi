@@ -291,3 +291,21 @@ def test_dedupe_reposts_keeps_one_row_per_day() -> None:
     )
     kept = _dedupe_reposts(feed)
     assert kept.posted_ts.tolist() == [0, 90_000]
+
+
+def test_label_thresholds_can_be_relaxed() -> None:
+    from app.pricing.dataset import labeled_from
+
+    january = int(datetime.datetime(2026, 1, 15, tzinfo=datetime.UTC).timestamp())
+    february = int(datetime.datetime(2026, 2, 15, tzinfo=datetime.UTC).timestamp())
+    frame = pd.DataFrame(
+        {
+            "tenant": ["dzx"] * 600,
+            "bid_ts": [january] * 300 + [february] * 300,
+            "won": [True] * 2 + [False] * 298 + [True] * 10 + [False] * 290,
+        }
+    )
+    strict = labeled_from(frame)
+    assert datetime.datetime.fromtimestamp(strict["dzx"], datetime.UTC).date() == datetime.date(2026, 2, 1)
+    relaxed = labeled_from(frame, min_month_win_rate=0.001)
+    assert datetime.datetime.fromtimestamp(relaxed["dzx"], datetime.UTC).date() == datetime.date(2026, 1, 1)

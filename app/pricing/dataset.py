@@ -122,7 +122,12 @@ def clean(loads: pd.DataFrame) -> pd.DataFrame:
     return loads[~dropped].reset_index(drop=True)
 
 
-def labeled_from(loads: pd.DataFrame, force: bool = False) -> dict[str, float]:
+def labeled_from(
+    loads: pd.DataFrame,
+    force: bool = False,
+    min_month_loads: int = MIN_MONTH_LOADS,
+    min_month_win_rate: float = MIN_MONTH_WIN_RATE,
+) -> dict[str, float]:
     """For each company, the moment orders start being linked to loads.
 
     ``force`` is the demo/smoke-test fallback: a tenant with no qualifying month starts
@@ -130,7 +135,7 @@ def labeled_from(loads: pd.DataFrame, force: bool = False) -> dict[str, float]:
     """
     month = pd.to_datetime(loads.bid_ts, unit="s").dt.to_period("M")
     stats = loads.groupby(["tenant", month]).won.agg(["mean", "size"])
-    good = stats[(stats["mean"] >= MIN_MONTH_WIN_RATE) & (stats["size"] >= MIN_MONTH_LOADS)]
+    good = stats[(stats["mean"] >= min_month_win_rate) & (stats["size"] >= min_month_loads)]
     first = good.reset_index().groupby("tenant").bid_ts.min()
     starts = {tenant: period.start_time.timestamp() for tenant, period in first.items()}
     if force:
@@ -179,7 +184,12 @@ async def read_bids(conn: AsyncConnection, schemas: Iterable[str]) -> pd.DataFra
     return pd.concat(frames, ignore_index=True)
 
 
-def prepare(bids: pd.DataFrame, force_labels: bool = False) -> pd.DataFrame:
+def prepare(
+    bids: pd.DataFrame,
+    force_labels: bool = False,
+    min_month_loads: int = MIN_MONTH_LOADS,
+    min_month_win_rate: float = MIN_MONTH_WIN_RATE,
+) -> pd.DataFrame:
     """Clean raw bids into one row per load with win/label information."""
     bids = bids.copy()
     # asyncpg returns SQL NULL as None, which pandas keeps in object columns; make them numeric.
@@ -206,7 +216,12 @@ def prepare(bids: pd.DataFrame, force_labels: bool = False) -> pd.DataFrame:
     bids["vehicle_type"] = bids.vehicle_type.fillna(bids.suggested_truck)
     loads = clean(decisive_bids(bids))
     loads["won"] = loads.order_id.notna()
-    starts = labeled_from(loads, force=force_labels)
+    starts = labeled_from(
+        loads,
+        force=force_labels,
+        min_month_loads=min_month_loads,
+        min_month_win_rate=min_month_win_rate,
+    )
     loads["labeled"] = loads.bid_ts >= loads.tenant.map(starts).fillna(np.inf)
     loads["broker"] = loads.contact_name.map(broker_key)
     loads["broker_wins"] = broker_wins(loads)
@@ -296,9 +311,20 @@ async def load_training_frame(
     fuel: Fuel,
     zones: Zones,
     force_labels: bool = False,
+    min_month_loads: int = MIN_MONTH_LOADS,
+    min_month_win_rate: float = MIN_MONTH_WIN_RATE,
 ) -> pd.DataFrame:
     bids = await read_bids(conn, schemas)
-    return build_dataset(prepare(bids, force_labels=force_labels), fuel, zones)
+    return build_dataset(
+        prepare(
+            bids,
+            force_labels=force_labels,
+            min_month_loads=min_month_loads,
+            min_month_win_rate=min_month_win_rate,
+        ),
+        fuel,
+        zones,
+    )
 
 
 def summarize(dataset: pd.DataFrame) -> str:

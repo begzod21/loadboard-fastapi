@@ -32,6 +32,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--models-dir", help=f"default: {settings.pricing_models_dir}")
     parser.add_argument("--fuel-csv", help="EIA weekly fuel CSV (week,kind,region,price)")
     parser.add_argument("--holdout-days", type=int, default=75, help="holdout window for the sanity check")
+    parser.add_argument("--min-wins", type=int, default=50, help="minimum labeled wins to train")
+    parser.add_argument(
+        "--min-month-loads", type=int, default=300, help="bids a company-month needs to be labeled"
+    )
+    parser.add_argument(
+        "--min-month-win-rate", type=float, default=0.01, help="win rate a company-month needs to be labeled"
+    )
     parser.add_argument("--dry-run", action="store_true", help="holdout check only, save nothing")
     parser.add_argument(
         "--allow-small",
@@ -66,6 +73,9 @@ async def run(args: argparse.Namespace) -> dict:
             dry_run=args.dry_run,
             holdout_days=args.holdout_days,
             allow_small=args.allow_small,
+            min_wins=args.min_wins,
+            min_month_loads=args.min_month_loads,
+            min_month_win_rate=args.min_month_win_rate,
         )
     finally:
         await engine.dispose()
