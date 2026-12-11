@@ -122,13 +122,25 @@ def clean(loads: pd.DataFrame) -> pd.DataFrame:
     return loads[~dropped].reset_index(drop=True)
 
 
-def labeled_from(loads: pd.DataFrame) -> dict[str, float]:
-    """For each company, the moment orders start being linked to loads."""
+def labeled_from(loads: pd.DataFrame, force: bool = False) -> dict[str, float]:
+    """For each company, the moment orders start being linked to loads.
+
+    ``force`` is the demo/smoke-test fallback: a tenant with no qualifying month starts
+    at its first win, or at its first bid when it has no wins at all.
+    """
     month = pd.to_datetime(loads.bid_ts, unit="s").dt.to_period("M")
     stats = loads.groupby(["tenant", month]).won.agg(["mean", "size"])
     good = stats[(stats["mean"] >= MIN_MONTH_WIN_RATE) & (stats["size"] >= MIN_MONTH_LOADS)]
     first = good.reset_index().groupby("tenant").bid_ts.min()
-    return {tenant: period.start_time.timestamp() for tenant, period in first.items()}
+    starts = {tenant: period.start_time.timestamp() for tenant, period in first.items()}
+    if force:
+        first_win = loads[loads.won].groupby("tenant").bid_ts.min()
+        first_bid = loads.groupby("tenant").bid_ts.min()
+        for tenant in loads.tenant.unique():
+            if tenant not in starts:
+                value = first_win.get(tenant, first_bid.get(tenant))
+                starts[str(tenant)] = float(value) if value is not None else 0.0
+    return starts
 
 
 def broker_wins(loads: pd.DataFrame) -> np.ndarray:
@@ -167,7 +179,7 @@ async def read_bids(conn: AsyncConnection, schemas: Iterable[str]) -> pd.DataFra
     return pd.concat(frames, ignore_index=True)
 
 
-def prepare(bids: pd.DataFrame) -> pd.DataFrame:
+def prepare(bids: pd.DataFrame, force_labels: bool = False) -> pd.DataFrame:
     """Clean raw bids into one row per load with win/label information."""
     bids = bids.copy()
     # asyncpg returns SQL NULL as None, which pandas keeps in object columns; make them numeric.
@@ -194,7 +206,7 @@ def prepare(bids: pd.DataFrame) -> pd.DataFrame:
     bids["vehicle_type"] = bids.vehicle_type.fillna(bids.suggested_truck)
     loads = clean(decisive_bids(bids))
     loads["won"] = loads.order_id.notna()
-    starts = labeled_from(loads)
+    starts = labeled_from(loads, force=force_labels)
     loads["labeled"] = loads.bid_ts >= loads.tenant.map(starts).fillna(np.inf)
     loads["broker"] = loads.contact_name.map(broker_key)
     loads["broker_wins"] = broker_wins(loads)
@@ -279,10 +291,14 @@ def build_dataset(loads: pd.DataFrame, fuel: Fuel, zones: Zones) -> pd.DataFrame
 
 
 async def load_training_frame(
-    conn: AsyncConnection, schemas: Iterable[str], fuel: Fuel, zones: Zones
+    conn: AsyncConnection,
+    schemas: Iterable[str],
+    fuel: Fuel,
+    zones: Zones,
+    force_labels: bool = False,
 ) -> pd.DataFrame:
     bids = await read_bids(conn, schemas)
-    return build_dataset(prepare(bids), fuel, zones)
+    return build_dataset(prepare(bids, force_labels=force_labels), fuel, zones)
 
 
 def summarize(dataset: pd.DataFrame) -> str:

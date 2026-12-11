@@ -121,21 +121,47 @@ def market_trend(frame: pd.DataFrame, baseline: Baseline) -> Trend:
     week = pd.to_datetime(frame.bid_ts, unit="s").dt.to_period("W-SUN").dt.start_time.dt.date.astype(str)
     weekly = ratio.groupby([week, frame.vehicle_class]).agg(["mean", "size"])
     level = weekly["mean"].where(weekly["size"] >= MIN_WEEK_BIDS).unstack().sort_index().ffill().bfill()
-    recent = np.exp(level.tail(TREND_WEEKS)).round(4)
+    recent = np.exp(level.tail(TREND_WEEKS)).round(4).fillna(1.0)
     return Trend(
         weeks=list(recent.index),
         levels={klass: [float(value) for value in recent[klass]] for klass in recent.columns},
     )
 
 
-def fit_pricer(train: pd.DataFrame, wins: pd.DataFrame, now: float, version: str, tables: Tables) -> Pricer:
+def label_summary(train: pd.DataFrame) -> str:
+    """Bids, wins and labeled wins per company, for a readable failure message."""
+    frame = train.assign(labeled_win=train.won & train.labeled)
+    stats = frame.groupby("tenant").agg(
+        bids=("won", "size"),
+        wins=("won", "sum"),
+        labeled_wins=("labeled_win", "sum"),
+    )
+    return stats.to_string()
+
+
+def fit_pricer(
+    train: pd.DataFrame,
+    wins: pd.DataFrame,
+    now: float,
+    version: str,
+    tables: Tables,
+    min_wins: int = 50,
+) -> Pricer:
     """Fit every model on one dataset. Prices are deviations from curve and market level."""
     labeled = train[train.labeled]
     won = train[train.won & train.labeled]
     if won.empty:
-        raise RuntimeError("no labeled wins to train on: run again after companies link orders to loads")
-    if len(won) < 50:
-        raise RuntimeError(f"only {len(won)} labeled wins: not enough to train a model")
+        raise RuntimeError(
+            "no labeled wins: a company-month counts only with >=300 bids and >=1% wins. "
+            "Per company:\n" + label_summary(train) +
+            "\nFor a demo/smoke run pass --allow-small."
+        )
+    if len(won) < min_wins:
+        raise RuntimeError(
+            f"only {len(won)} labeled wins (need {min_wins}). Per company:\n"
+            + label_summary(train)
+            + "\nFor a demo/smoke run pass --allow-small."
+        )
 
     baseline = fit_baseline(train, weights(train, now))
     level, latest = market_level(train, baseline)
@@ -151,12 +177,22 @@ def fit_pricer(train: pd.DataFrame, wins: pd.DataFrame, now: float, version: str
         margin=won.final_price - won.bid_driver_price,
     )
     asked = asked[asked.margin >= MIN_MARGIN]
+    if asked.empty:
+        raise RuntimeError(
+            "no winning bid has a believable driver price and a margin of at least "
+            f"${MIN_MARGIN}: cannot train the margin model"
+        )
     kept = np.log(asked.margin.to_numpy()) - base[asked.index]
     for name, alpha in QUANTILES.items():
         margin[name], shifts[f"margin_{name}"] = fit_quantile(asked, MARGIN_COLUMNS, kept, alpha, now)
 
     paid = won.dropna(subset="driver_price")
     paid = paid[paid.driver_price - paid.fuel_cost >= MIN_PAY]
+    if paid.empty:
+        raise RuntimeError(
+            f"no winning bid has a driver pay above fuel by at least ${MIN_PAY}: "
+            "cannot train the driver pay model"
+        )
     driver, shifts["driver"] = fit_quantile(
         paid, COLUMNS, np.log(paid.driver_price - paid.fuel_cost).to_numpy() - base[paid.index], 0.5, now
     )
@@ -248,13 +284,21 @@ async def train_model(
     fuel_csv: Path | None = None,
     dry_run: bool = False,
     holdout_days: int = HOLDOUT_DAYS,
+    allow_small: bool = False,
 ) -> dict[str, Any]:
-    """Build the dataset, optionally backtest, fit the final model and point ``current`` at it."""
+    """Build the dataset, optionally backtest, fit the final model and point ``current`` at it.
+
+    ``allow_small`` is a demo/smoke switch: labels every tenant from its first bid (or
+    first win), skips the holdout and needs only one labeled win. The resulting model is
+    for checking the pipeline, not for pricing.
+    """
+    if allow_small:
+        holdout_days = 0
     async with engine.connect() as conn:
         places = await build_places(conn, schemas)
         fuel = build_fuel(fuel_csv)
         zones = await build_zones(conn, schemas, places, datetime.now(UTC))
-        dataset = await load_training_frame(conn, schemas, fuel, zones)
+        dataset = await load_training_frame(conn, schemas, fuel, zones, force_labels=allow_small)
 
     frame, wins = read(dataset)
     now = float(frame.bid_ts.max())
@@ -267,13 +311,17 @@ async def train_model(
         "wins": int(frame.won.sum()),
         "trained_until": datetime.fromtimestamp(now, UTC).isoformat(),
     }
+    if allow_small:
+        report["allow_small"] = True
+        report["warning"] = "demo-sized dataset: the model is for checking the pipeline, not for pricing"
 
+    min_wins = 1 if allow_small else 50
     if holdout_days > 0:
         cutoff = now - holdout_days * DAY
         train = frame[frame.bid_ts < cutoff].reset_index(drop=True)
         test = frame[frame.bid_ts >= cutoff].reset_index(drop=True)
         if not train.empty and not test.empty:
-            backtest = fit_pricer(train, wins, cutoff, "backtest", tables)
+            backtest = fit_pricer(train, wins, cutoff, "backtest", tables, min_wins=min_wins)
             report["holdout"] = {
                 "train_until": datetime.fromtimestamp(cutoff, UTC).date().isoformat(),
                 "train_loads": len(train),
@@ -283,7 +331,7 @@ async def train_model(
     if dry_run:
         return report
 
-    pricer = fit_pricer(frame, wins, now, version, tables)
+    pricer = fit_pricer(frame, wins, now, version, tables, min_wins=min_wins)
     target = models_dir / version
     pricer.save(target, report)
     models_dir.mkdir(parents=True, exist_ok=True)

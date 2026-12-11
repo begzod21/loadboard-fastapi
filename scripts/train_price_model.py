@@ -33,6 +33,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--fuel-csv", help="EIA weekly fuel CSV (week,kind,region,price)")
     parser.add_argument("--holdout-days", type=int, default=75, help="holdout window for the sanity check")
     parser.add_argument("--dry-run", action="store_true", help="holdout check only, save nothing")
+    parser.add_argument(
+        "--allow-small",
+        action="store_true",
+        help="demo/smoke run: label every company, skip holdout, need one win",
+    )
     parser.add_argument("--report", help="also write the JSON report to this file")
     return parser.parse_args()
 
@@ -60,6 +65,7 @@ async def run(args: argparse.Namespace) -> dict:
             fuel_csv=fuel_csv,
             dry_run=args.dry_run,
             holdout_days=args.holdout_days,
+            allow_small=args.allow_small,
         )
     finally:
         await engine.dispose()
@@ -71,8 +77,13 @@ async def run(args: argparse.Namespace) -> dict:
 
 
 def main() -> None:
-    report = asyncio.run(run(parse_args()))
+    try:
+        report = asyncio.run(run(parse_args()))
+    except RuntimeError as error:
+        raise SystemExit(f"training stopped: {error}") from None
     print(json.dumps(report, indent=2, ensure_ascii=False, default=str))
+    if report.get("allow_small"):
+        print("warning: demo-sized dataset; this model is for checking the pipeline only")
     if not report.get("saved"):
         print("dry run: nothing saved")
 

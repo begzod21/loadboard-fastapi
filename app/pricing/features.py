@@ -134,13 +134,20 @@ class Context:
     broker_wins: int = 0  # loads from this broker the company has already won
 
 
-def vehicle_class(vehicle_type: str | None) -> str | None:
-    return VEHICLE_CLASSES.get((vehicle_type or "").strip().upper())
+def text_value(value: object) -> str | None:
+    """A real string, never pandas NaN or another type that leaked through the frame."""
+    return value if isinstance(value, str) else None
 
 
-def broker_key(name: str | None) -> str:
+def vehicle_class(vehicle_type: object) -> str | None:
+    name = text_value(vehicle_type)
+    return VEHICLE_CLASSES.get(name.strip().upper()) if name else None
+
+
+def broker_key(name: object) -> str:
     """Broker name without case or punctuation, so one name does not split into variants."""
-    return NOT_WORD.sub(" ", (name or "").lower()).strip() or "unknown"
+    text = text_value(name)
+    return NOT_WORD.sub(" ", text.lower()).strip() or "unknown" if text else "unknown"
 
 
 def _hours(later: datetime | None, earlier: datetime | None) -> float:
@@ -153,45 +160,62 @@ def _clamp(value: float, low: float, high: float) -> float:
     return value if math.isnan(value) else min(max(value, low), high)
 
 
-def _number(value: float | None) -> float:
-    return NAN if value is None else float(value)
+def _finite(value: object) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return None if math.isnan(number) or math.isinf(number) else number
+
+
+def _number(value: object) -> float:
+    number = _finite(value)
+    return NAN if number is None else number
 
 
 def build(load: LoadFacts, context: Context, zones: Zones) -> Row | None:
     """Feature row, or None when the load cannot be priced (no miles or unknown class)."""
     klass = vehicle_class(load.vehicle_type)
-    if klass is None or load.miles is None or load.miles <= 0:
+    miles = _finite(load.miles)
+    if klass is None or miles is None or miles <= 0:
         return None
 
-    asap = bool(ASAP.search(load.pickup_raw or ""))
+    pickup_raw = text_value(load.pickup_raw)
+    asap = bool(ASAP.search(pickup_raw or ""))
     window = _hours(load.deliver_at, load.pickup_at or (context.at if asap else None))
     # Local time is estimated from origin longitude: 15 degrees per hour.
-    local = context.at + timedelta(hours=round((load.origin_lon or -90.0) / 15))
+    origin_lon = _finite(load.origin_lon)
+    local = context.at + timedelta(hours=round((origin_lon if origin_lon is not None else -90.0) / 15))
     # Training clips notes to 500 chars; do the same here.
-    notes = (load.notes or "")[:500]
-    posted = load.posted_amount if load.posted_amount and load.posted_amount > 0 else None
+    notes = (text_value(load.notes) or "")[:500]
+    posted_number = _finite(load.posted_amount)
+    posted = posted_number if posted_number and posted_number > 0 else None
 
+    origin_state = (text_value(load.origin_state) or "unknown").upper()
+    destination_state = (text_value(load.destination_state) or "unknown").upper()
     row: Row = {
-        "log_miles": math.log(load.miles),
+        "log_miles": math.log(miles),
         "vehicle_class": klass,
         "origin_lat": _number(load.origin_lat),
         "origin_lon": _number(load.origin_lon),
         "destination_lat": _number(load.destination_lat),
         "destination_lon": _number(load.destination_lon),
-        "origin_state": (load.origin_state or "unknown").upper(),
-        "destination_state": (load.destination_state or "unknown").upper(),
-        "zone_balance_origin": _number(zones.balance(klass, load.origin_state, context.at)),
-        "zone_balance_destination": _number(zones.balance(klass, load.destination_state, context.at)),
+        "origin_state": origin_state,
+        "destination_state": destination_state,
+        "zone_balance_origin": _number(zones.balance(klass, origin_state, context.at)),
+        "zone_balance_destination": _number(zones.balance(klass, destination_state, context.at)),
         "hours_to_pickup": _clamp(_hours(load.pickup_at, context.at), -24.0, 240.0),
         "pickup_asap": float(asap),
         "window_hours": window if window > 0 else NAN,
-        "required_mph": min(load.miles / window, 120.0) if window > 0.5 else NAN,
+        "required_mph": min(miles / window, 120.0) if window > 0.5 else NAN,
         "note_urgent": float(bool(URGENT.search(notes))),
         "weight_lb": _number(load.weight_lb),
         "pieces": _number(load.pieces),
         "broker": broker_key(load.broker_name),
         "broker_wins": float(min(context.broker_wins, 50)),
-        "posted_per_mile": posted / load.miles if posted is not None else NAN,
+        "posted_per_mile": posted / miles if posted is not None else NAN,
         "posted_minutes_ago": _clamp(_hours(context.at, load.posted_at) * 60, 0.0, 1440.0),
         "local_hour": local.hour + local.minute / 60,
         "weekday": float(local.weekday()),

@@ -70,10 +70,16 @@ async def table_exists(conn: AsyncConnection, schema: str, table: str) -> bool:
 async def list_tenants(conn: AsyncConnection, table: str) -> list[str]:
     """Company schemas from the shared company table, in a stable order."""
     safe_table(table)
+    # Only schemas that actually hold a load board: company_company can also list
+    # placeholders such as ``public`` that have no load tables.
     rows = await conn.execute(
         text(
-            f'SELECT DISTINCT schema_name FROM "{table}" '
-            "WHERE schema_name IS NOT NULL AND schema_name <> '' ORDER BY schema_name"
+            f'SELECT DISTINCT c.schema_name FROM "{table}" c '
+            "JOIN information_schema.tables t "
+            "  ON t.table_schema = c.schema_name AND t.table_name = 'load_load' "
+            "WHERE c.schema_name IS NOT NULL AND c.schema_name <> '' "
+            "  AND c.schema_name NOT IN ('public', 'information_schema', 'pg_catalog') "
+            "ORDER BY c.schema_name"
         )
     )
     return [safe_schema(row[0]) for row in rows]
