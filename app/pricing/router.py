@@ -77,9 +77,9 @@ async def predict_price(
     body: PredictIn,
     request: Request,
     session: AsyncSession = Depends(get_tenant_db),
-    user: CurrentUser = Depends(get_current_user),
+    # user: CurrentUser = Depends(get_current_user),
 ) -> PredictOut:
-    del user
+    # del user
     pricer = get_pricer(request)
     load = await session.scalar(
         select(Load)
