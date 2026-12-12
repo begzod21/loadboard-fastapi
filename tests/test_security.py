@@ -241,6 +241,31 @@ class VehicleListServiceTests(unittest.IsolatedAsyncioTestCase):
         sql = str(statement.compile(compile_kwargs={"literal_binds": True}))
         self.assertIn("planned_date_time IS NULL", sql)
 
+    async def test_bid_distance_list_includes_planned_locations(self) -> None:
+        user = Mock()
+        user.get_vehicle_team_condition.return_value = true()
+        service = VehicleListService(Mock(), user)
+        service._materialise = AsyncMock(return_value=(0, []))
+
+        await service._distance_list(
+            40.0,
+            -75.0,
+            170,
+            12,
+            [],
+            True,
+            34,
+            VehicleListParams(load_id=34, bid_id=646),
+            pickup_date=None,
+            filters=VehicleFilter(),
+        )
+
+        statement = service._materialise.await_args.args[0]
+        sql = str(statement.compile(compile_kwargs={"literal_binds": True}))
+        self.assertIn("'planned' AS location_type", sql)
+        self.assertIn("is_planned_location_active IS true", sql)
+        self.assertIn("planned_date_time IS NULL", sql)
+
     async def test_driver_bid_vehicle_ids_uses_requested_team_scope(self) -> None:
         user = Mock()
         user.get_vehicle_team_condition.return_value = true()

@@ -419,6 +419,9 @@ class VehicleListService:
 
         if is_bid:
             sky = _haversine(Vehicle.latitude, Vehicle.longitude, lat, lon)
+            sky_pln = _haversine(
+                Vehicle.planned_latitude, Vehicle.planned_longitude, lat, lon
+            )
             is_requested = (Vehicle.id == vehicle_id) if vehicle_id is not None else literal(False)
             sel = select(
                 Vehicle.id.label("vid"),
@@ -447,17 +450,58 @@ class VehicleListService:
                         sky_filter,
                     )
                 )
+
+            planned_conditions = [
+                base_filter(),
+                Vehicle.is_planned_location_active.is_(True),
+                Vehicle.planned_latitude.is_not(None),
+                Vehicle.planned_longitude.is_not(None),
+                Vehicle.planned_address.is_not(None),
+                Vehicle.planned_address != "",
+            ]
+            if pickup_date is not None or load_id is not None:
+                planned_conditions.append(_pickup_date_condition(pickup_date))
+            planned = select(
+                Vehicle.id.label("vid"),
+                sky_pln.label("sky_distance"),
+                literal("planned").label("location_type"),
+                is_requested.label("is_requested_vehicle"),
+                *common_cols,
+            ).where(*planned_conditions)
+
+            if tf is not None:
+                planned = planned.where(tf)
+            if effective_radius is not None:
+                planned_sky_filter = sky_pln <= effective_radius
+                planned_bbox = _bounding_box(
+                    Vehicle.planned_latitude,
+                    Vehicle.planned_longitude,
+                    lat,
+                    lon,
+                    effective_radius,
+                )
+                if planned_bbox is not None:
+                    planned_sky_filter = and_(planned_bbox, planned_sky_filter)
+                planned = planned.where(
+                    or_(
+                        is_requested,
+                        is_dbv,
+                        planned_sky_filter,
+                    )
+                )
+
+            unioned = union_all(sel, planned).subquery("veh")
             bid_order = []
             if params.vehicle_ids and not show_only_selected:
-                bid_order.append(literal_column_desc("is_selected_vehicle"))
+                bid_order.append(unioned.c.is_selected_vehicle.desc())
             bid_order.extend(
                 [
-                    literal_column_desc("is_requested_vehicle"),
-                    literal_column_desc("is_driver_bid_vehicle"),
-                    literal_column_asc("sky_distance"),
+                    unioned.c.is_requested_vehicle.desc(),
+                    unioned.c.is_driver_bid_vehicle.desc(),
+                    unioned.c.sky_distance.asc(),
                 ]
             )
-            ordered = sel.order_by(*bid_order)
+            ordered = select(unioned).order_by(*bid_order)
             return await self._materialise(ordered, params)
 
         sky_cur = _haversine(Vehicle.latitude, Vehicle.longitude, lat, lon)
@@ -607,15 +651,3 @@ class VehicleListService:
             )
         )
         return [vid for vid in (await self.session.scalars(stmt)).all() if vid is not None]
-
-
-def literal_column_desc(name: str):
-    from sqlalchemy import literal_column
-
-    return literal_column(name).desc()
-
-
-def literal_column_asc(name: str):
-    from sqlalchemy import literal_column
-
-    return literal_column(name).asc()
