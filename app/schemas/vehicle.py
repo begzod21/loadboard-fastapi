@@ -48,6 +48,7 @@ class VehicleSchema(BaseModel):
     owner_bid: bool | None = None
     is_on_load: bool | None = None
     is_requested_vehicle: bool | None = None
+    has_favorite: bool = False
 
     road_duration: str | None = None
 
@@ -103,6 +104,7 @@ class VehicleSchema(BaseModel):
         owner_bid: bool | None = None,
         is_on_load: bool | None = None,
         is_requested_vehicle: bool | None = None,
+        has_favorite: bool = False,
         road_distance: float | None = None,
         road_duration: str | None = None,
     ) -> "VehicleSchema":
@@ -165,6 +167,7 @@ class VehicleSchema(BaseModel):
             owner_bid=owner_bid,
             is_on_load=is_on_load,
             is_requested_vehicle=is_requested_vehicle,
+            has_favorite=has_favorite,
             road_duration=road_duration,
             equipment_names=vehicle.equipment_names,
             equipment_short_names=vehicle.equipment_short_names,

@@ -199,6 +199,31 @@ class CoverageSharedTeamFilterTests(unittest.TestCase):
 
 
 class VehicleListServiceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_favorite_vehicle_ids_are_scoped_to_the_current_user(self) -> None:
+        session = Mock()
+        session.scalars = AsyncMock(return_value=Mock(all=Mock(return_value=[12])))
+        service = VehicleListService(
+            session,
+            CurrentUser(user_id=7),
+        )
+
+        result = await service._favorite_vehicle_ids([12, 13])
+
+        self.assertEqual(result, {12})
+        statement = session.scalars.await_args.args[0]
+        sql = str(statement.compile(compile_kwargs={"literal_binds": True}))
+        self.assertIn("owner_vehiclefavorite.user_id = 7", sql)
+        self.assertIn("owner_vehiclefavorite.vehicle_id IN (12, 13)", sql)
+
+    async def test_favorite_vehicle_ids_skip_query_for_missing_user(self) -> None:
+        session = Mock()
+        service = VehicleListService(session, CurrentUser())
+
+        result = await service._favorite_vehicle_ids([12])
+
+        self.assertEqual(result, set())
+        session.scalars.assert_not_called()
+
     async def test_plain_load_list_excludes_vehicles_with_a_planned_date_for_asap(self) -> None:
         user = Mock()
         user.get_vehicle_team_condition.return_value = true()

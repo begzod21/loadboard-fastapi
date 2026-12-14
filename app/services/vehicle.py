@@ -17,14 +17,17 @@ from math import cos, radians
 
 from sqlalchemy import (
     Float,
+    Integer,
     and_,
     case,
     cast,
+    column,
     exists,
     func,
     literal,
     or_,
     select,
+    table,
     union_all,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -39,6 +42,11 @@ from .mapbox import MapService
 
 EARTH_RADIUS_MILES = 3958.756
 MILES_PER_DEGREE_LATITUDE = 69.0
+vehicle_favorites = table(
+    "owner_vehiclefavorite",
+    column("user_id", Integer),
+    column("vehicle_id", Integer),
+)
 
 
 def _bounding_box(
@@ -312,7 +320,11 @@ class VehicleListService:
                 select(func.count()).select_from(Vehicle).where(where)
             )
             vehicles = []
-        results = [VehicleSchema.from_vehicle(v) for v in vehicles]
+        favorite_ids = await self._favorite_vehicle_ids([v.id for v in vehicles])
+        results = [
+            VehicleSchema.from_vehicle(v, has_favorite=v.id in favorite_ids)
+            for v in vehicles
+        ]
         return int(count or 0), results
 
     async def _distance_list(
@@ -606,6 +618,7 @@ class VehicleListService:
             )
         ).unique().all()
         by_id = {v.id: v for v in vehicles}
+        favorite_ids = await self._favorite_vehicle_ids(vids)
 
         results: list[VehicleSchema] = []
         for row in rows:
@@ -622,9 +635,20 @@ class VehicleListService:
                     owner_bid=row.get("owner_bid"),
                     is_on_load=row.get("is_on_load"),
                     is_requested_vehicle=row.get("is_requested_vehicle"),
+                    has_favorite=vehicle.id in favorite_ids,
                 )
             )
         return count, results
+
+    async def _favorite_vehicle_ids(self, vehicle_ids: list[int]) -> set[int]:
+        if self.user.user_id is None or not vehicle_ids:
+            return set()
+
+        stmt = select(vehicle_favorites.c.vehicle_id).where(
+            vehicle_favorites.c.user_id == self.user.user_id,
+            vehicle_favorites.c.vehicle_id.in_(vehicle_ids),
+        )
+        return set((await self.session.scalars(stmt)).all())
 
     async def _driver_bid_vehicle_ids(
         self,

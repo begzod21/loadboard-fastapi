@@ -33,3 +33,11 @@ class VehicleSchemaDockHeightTests(unittest.TestCase):
         schema = VehicleSchema.from_vehicle(vehicle)
 
         self.assertIsNone(schema.dock_height)
+
+    def test_has_favorite_defaults_to_false_and_accepts_query_value(self) -> None:
+        vehicle = Vehicle(id=1)
+
+        self.assertFalse(VehicleSchema.from_vehicle(vehicle).has_favorite)
+        self.assertTrue(
+            VehicleSchema.from_vehicle(vehicle, has_favorite=True).has_favorite
+        )
