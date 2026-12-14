@@ -297,7 +297,11 @@ class VehicleListService:
             .scalar_subquery()
         )
         stmt = (
-            select(Vehicle, total_count.label("_total_count"))
+            select(
+                Vehicle,
+                total_count.label("_total_count"),
+                self._favorite_exists().label("_has_favorite"),
+            )
             .where(where)
             .order_by(*order)
             .offset((params.page - 1) * params.page_size)
@@ -313,17 +317,16 @@ class VehicleListService:
         rows = (await self.session.execute(stmt)).unique().all()
         if rows:
             count = rows[0][1]
-            vehicles = [row[0] for row in rows]
+            vehicles = [(row[0], bool(row[2])) for row in rows]
         else:
             # The count scalar has no result row to carry its value on an empty page.
             count = await self.session.scalar(
                 select(func.count()).select_from(Vehicle).where(where)
             )
             vehicles = []
-        favorite_ids = await self._favorite_vehicle_ids([v.id for v in vehicles])
         results = [
-            VehicleSchema.from_vehicle(v, has_favorite=v.id in favorite_ids)
-            for v in vehicles
+            VehicleSchema.from_vehicle(v, has_favorite=has_favorite)
+            for v, has_favorite in vehicles
         ]
         return int(count or 0), results
 
@@ -604,9 +607,9 @@ class VehicleListService:
         id_key = "vid" if "vid" in rows[0] else "id"
         vids = [row[id_key] for row in rows]
 
-        vehicles = (
-            await self.session.scalars(
-                select(Vehicle)
+        vehicle_rows = (
+            await self.session.execute(
+                select(Vehicle, self._favorite_exists().label("has_favorite"))
                 .where(Vehicle.id.in_(vids))
                 .options(
                     defer(Vehicle.location),
@@ -617,12 +620,14 @@ class VehicleListService:
                 )
             )
         ).unique().all()
-        by_id = {v.id: v for v in vehicles}
-        favorite_ids = await self._favorite_vehicle_ids(vids)
+        by_id = {
+            vehicle.id: (vehicle, bool(has_favorite))
+            for vehicle, has_favorite in vehicle_rows
+        }
 
         results: list[VehicleSchema] = []
         for row in rows:
-            vehicle = by_id.get(row[id_key])
+            vehicle, has_favorite = by_id.get(row[id_key], (None, False))
             if vehicle is None:
                 continue
             sky_dist = row.get("sky_distance")
@@ -635,20 +640,22 @@ class VehicleListService:
                     owner_bid=row.get("owner_bid"),
                     is_on_load=row.get("is_on_load"),
                     is_requested_vehicle=row.get("is_requested_vehicle"),
-                    has_favorite=vehicle.id in favorite_ids,
+                    has_favorite=has_favorite,
                 )
             )
         return count, results
 
-    async def _favorite_vehicle_ids(self, vehicle_ids: list[int]) -> set[int]:
-        if self.user.user_id is None or not vehicle_ids:
-            return set()
-
-        stmt = select(vehicle_favorites.c.vehicle_id).where(
-            vehicle_favorites.c.user_id == self.user.user_id,
-            vehicle_favorites.c.vehicle_id.in_(vehicle_ids),
+    def _favorite_exists(self):
+        if self.user.user_id is None:
+            return literal(False)
+        return exists(
+            select(1)
+            .select_from(vehicle_favorites)
+            .where(
+                vehicle_favorites.c.user_id == self.user.user_id,
+                vehicle_favorites.c.vehicle_id == Vehicle.id,
+            )
         )
-        return set((await self.session.scalars(stmt)).all())
 
     async def _driver_bid_vehicle_ids(
         self,
