@@ -361,10 +361,10 @@ class LoadDetailInfoTeamFilterTests(unittest.IsolatedAsyncioTestCase):
         session.scalar = AsyncMock(return_value=load)
         vehicle_result = Mock()
         vehicle_result.unique.return_value.all.return_value = [
-            matching_vehicle,
-            wrong_type_vehicle,
+            (matching_vehicle, True),
+            (wrong_type_vehicle, False),
         ]
-        session.scalars = AsyncMock(return_value=vehicle_result)
+        session.execute = AsyncMock(return_value=vehicle_result)
 
         user = Mock()
         user.get_vehicle_team_condition.return_value = true()
@@ -378,6 +378,7 @@ class LoadDetailInfoTeamFilterTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(info)
         self.assertEqual(info.nearest_vehicles_count, 2)
         self.assertEqual(info.nearest_vehicles_count_by_type, 2)
+        self.assertTrue(info.has_favorite)
 
     async def test_get_info_counts_only_active_vehicle_locations(self) -> None:
         load = Mock(id=34, pick_up_latitude=40.0, pick_up_longitude=-75.0, weight=0)
@@ -424,11 +425,11 @@ class LoadDetailInfoTeamFilterTests(unittest.IsolatedAsyncioTestCase):
         session.scalar = AsyncMock(return_value=load)
         vehicle_result = Mock()
         vehicle_result.unique.return_value.all.return_value = [
-            planned_only_vehicle,
-            current_only_vehicle,
-            inactive_vehicle,
+            (planned_only_vehicle, False),
+            (current_only_vehicle, False),
+            (inactive_vehicle, True),
         ]
-        session.scalars = AsyncMock(return_value=vehicle_result)
+        session.execute = AsyncMock(return_value=vehicle_result)
 
         user = Mock()
         user.get_vehicle_team_condition.return_value = true()
@@ -438,6 +439,47 @@ class LoadDetailInfoTeamFilterTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertIsNotNone(info)
         self.assertEqual(info.nearest_vehicles_count, 2)
+        self.assertFalse(info.has_favorite)
+
+    async def test_get_info_favorite_flag_is_scoped_to_the_current_user(self) -> None:
+        load = Mock(
+            id=34,
+            pick_up_latitude=40.0,
+            pick_up_longitude=-75.0,
+            vehicle_type=None,
+            weight=0,
+        )
+        vehicle = Mock(
+            id=12,
+            is_current_location_active=True,
+            is_planned_location_active=False,
+            latitude=40.1,
+            longitude=-75.0,
+            planned_latitude=None,
+            planned_longitude=None,
+            planned_address=None,
+            planned_date_time=None,
+            payload_lbs=None,
+            all_type_names=[],
+        )
+        session = Mock()
+        session.scalar = AsyncMock(return_value=load)
+        vehicle_result = Mock()
+        vehicle_result.unique.return_value.all.return_value = [(vehicle, True)]
+        session.execute = AsyncMock(return_value=vehicle_result)
+
+        service = LoadDetailService(session, CurrentUser(user_id=7), tenant=None)
+        info = await service.get_info(34, LoadFilter(radius=170))
+
+        self.assertIsNotNone(info)
+        self.assertTrue(info.has_favorite)
+        sql = str(
+            session.execute.await_args.args[0].compile(
+                compile_kwargs={"literal_binds": True}
+            )
+        )
+        self.assertIn("owner_vehiclefavorite.user_id = 7", sql)
+        self.assertIn("owner_vehiclefavorite.vehicle_id = owner_vehicle.id", sql)
 
     async def test_get_info_applies_vehicle_type_filter_to_type_and_types(self) -> None:
         load = Mock(
@@ -451,9 +493,10 @@ class LoadDetailInfoTeamFilterTests(unittest.IsolatedAsyncioTestCase):
         session.scalar = AsyncMock(return_value=load)
         vehicle_result = Mock()
         vehicle_result.unique.return_value.all.return_value = []
-        session.scalars = AsyncMock(return_value=vehicle_result)
+        session.execute = AsyncMock(return_value=vehicle_result)
 
         user = Mock()
+        user.user_id = None
         user.get_vehicle_team_condition.return_value = true()
         service = LoadDetailService(session, user, tenant=None)
 
@@ -466,7 +509,7 @@ class LoadDetailInfoTeamFilterTests(unittest.IsolatedAsyncioTestCase):
             ),
         )
 
-        vehicle_query = session.scalars.await_args.args[0]
+        vehicle_query = session.execute.await_args.args[0]
         sql = str(vehicle_query.compile(compile_kwargs={"literal_binds": True}))
         self.assertIn("LARGE STRAIGHT", sql)
         self.assertIn("owner_vehicle_types", sql)
@@ -484,7 +527,7 @@ class LoadDetailInfoTeamFilterTests(unittest.IsolatedAsyncioTestCase):
         session.scalar = AsyncMock(return_value=load)
         vehicle_result = Mock()
         vehicle_result.unique.return_value.all.return_value = []
-        session.scalars = AsyncMock(return_value=vehicle_result)
+        session.execute = AsyncMock(return_value=vehicle_result)
 
         user = Mock()
         user.get_vehicle_team_condition.return_value = true()
@@ -542,8 +585,8 @@ class LoadDetailInfoTeamFilterTests(unittest.IsolatedAsyncioTestCase):
             session = Mock()
             session.scalar = AsyncMock(return_value=load)
             vehicle_result = Mock()
-            vehicle_result.unique.return_value.all.return_value = [vehicle]
-            session.scalars = AsyncMock(return_value=vehicle_result)
+            vehicle_result.unique.return_value.all.return_value = [(vehicle, False)]
+            session.execute = AsyncMock(return_value=vehicle_result)
 
             user = Mock()
             user.get_vehicle_team_condition.return_value = true()

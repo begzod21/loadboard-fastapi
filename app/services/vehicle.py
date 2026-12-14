@@ -49,6 +49,20 @@ vehicle_favorites = table(
 )
 
 
+def vehicle_favorite_exists(user_id: int | None):
+    """Correlated ``owner_vehicle.id`` favorite flag for the given user."""
+    if user_id is None:
+        return literal(False)
+    return exists(
+        select(1)
+        .select_from(vehicle_favorites)
+        .where(
+            vehicle_favorites.c.user_id == user_id,
+            vehicle_favorites.c.vehicle_id == Vehicle.id,
+        )
+    )
+
+
 def _bounding_box(
     lat_col,
     lon_col,
@@ -646,16 +660,7 @@ class VehicleListService:
         return count, results
 
     def _favorite_exists(self):
-        if self.user.user_id is None:
-            return literal(False)
-        return exists(
-            select(1)
-            .select_from(vehicle_favorites)
-            .where(
-                vehicle_favorites.c.user_id == self.user.user_id,
-                vehicle_favorites.c.vehicle_id == Vehicle.id,
-            )
-        )
+        return vehicle_favorite_exists(self.user.user_id)
 
     async def _driver_bid_vehicle_ids(
         self,

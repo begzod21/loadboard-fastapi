@@ -29,7 +29,7 @@ from ..schemas.load import (
 )
 from ..schemas.company import TenantCompanyOut
 from .notify import SenderToWebSocket
-from .vehicle import _bounding_box
+from .vehicle import _bounding_box, vehicle_favorite_exists
 
 logger = logging.getLogger(__name__)
 
@@ -512,11 +512,18 @@ class LoadDetailService:
                 build_matching_vehicle_type_condition(requested_vehicle_types)
             )
 
-        vehicle_rows = (await self.session.scalars(v_query)).unique().all()
+        vehicle_rows = (
+            await self.session.execute(
+                v_query.add_columns(
+                    vehicle_favorite_exists(self.user.user_id).label("has_favorite")
+                )
+            )
+        ).unique().all()
 
         selected_id_set = set(vehicle_ids)
         selected_in_radius_count = 0
         selected_typed_in_radius_count = 0
+        has_favorite_in_radius = False
 
         stats_distances: list[int] = []
         current_in_radius_count = 0
@@ -526,7 +533,7 @@ class LoadDetailService:
         current_typed_in_radius_count = 0
         planned_typed_in_radius_count = 0
 
-        for row in vehicle_rows:
+        for row, row_has_favorite in vehicle_rows:
             v_lat = float(row.latitude) if row.latitude is not None else None
             v_lon = float(row.longitude) if row.longitude is not None else None
             v_plat = (
@@ -590,6 +597,9 @@ class LoadDetailService:
             if has_matching and not is_matching_vehicle:
                 continue
 
+            if row_has_favorite:
+                has_favorite_in_radius = True
+
             if curr_in_radius:
                 stats_distances.append(round(d_curr))  # type: ignore[arg-type]
                 current_in_radius_count += 1
@@ -644,6 +654,7 @@ class LoadDetailService:
             nearest_vehicles_count=nearest_vehicles_count,
             miles_out_by_type=miles_out_by_type,
             nearest_vehicles_count_by_type=nearest_vehicles_count_by_type,
+            has_favorite=has_favorite_in_radius,
         )
 
 
