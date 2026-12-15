@@ -29,7 +29,7 @@ from ..schemas.load import (
 )
 from ..schemas.company import TenantCompanyOut
 from .notify import SenderToWebSocket
-from .vehicle import _bounding_box, vehicle_favorite_exists
+from .vehicle import _bounding_box, vehicle_favorite_exists, vehicle_favorites
 
 logger = logging.getLogger(__name__)
 
@@ -310,6 +310,40 @@ class LoadDetailService:
             _background_tasks.add(task)
             task.add_done_callback(_background_tasks.discard)
 
+    async def _has_favorite_nearby(
+        self,
+        load: Load,
+        radius_miles: float,
+        filters: LoadFilter,
+    ) -> bool:
+        if self.user.user_id is None or radius_miles <= 0:
+            return False
+        favorites = (
+            await self.session.scalars(
+                select(Vehicle)
+                .join(vehicle_favorites, vehicle_favorites.c.vehicle_id == Vehicle.id)
+                .where(
+                    vehicle_favorites.c.user_id == self.user.user_id,
+                    Vehicle.status == 1,
+                    Vehicle.registration_status == 4,
+                    Vehicle.is_deleted.is_(False),
+                    self.user.get_vehicle_team_condition(
+                        company_teams=filters.company_teams,
+                        personal_teams=filters.personal_teams,
+                        include_unassigned=True,
+                    ),
+                )
+                .options(
+                    joinedload(Vehicle.type),
+                    selectinload(Vehicle.types),
+                )
+            )
+        ).unique().all()
+        return any(
+            _favorite_vehicle_matches_load(load, vehicle, radius_miles)
+            for vehicle in favorites
+        )
+
     async def get_info(
         self,
         load_id: int,
@@ -409,6 +443,7 @@ class LoadDetailService:
                 nearest_vehicles_count=load.nearest_vehicles_count or 0,
                 miles_out_by_type=0,
                 nearest_vehicles_count_by_type=0,
+                has_favorite=await self._has_favorite_nearby(load, 300.0, filters),
             )
 
         if load.pick_up_latitude is None or load.pick_up_longitude is None:
@@ -420,6 +455,7 @@ class LoadDetailService:
                 nearest_vehicles_count=0,
                 miles_out_by_type=0,
                 nearest_vehicles_count_by_type=0,
+                has_favorite=False,
             )
 
         load_lat = float(load.pick_up_latitude)
@@ -762,3 +798,48 @@ def _match_weight(load_weight: int | float | None, vehicle_payload: float | None
     return vehicle_payload >= load_weight
 
 
+def _favorite_vehicle_matches_load(load: Load, vehicle: Vehicle, radius_miles: float) -> bool:
+    if load.pick_up_latitude is None or load.pick_up_longitude is None:
+        return False
+
+    load_lat = float(load.pick_up_latitude)
+    load_lon = float(load.pick_up_longitude)
+    distances: list[float] = []
+
+    if (
+        vehicle.is_current_location_active
+        and vehicle.latitude is not None
+        and vehicle.longitude is not None
+    ):
+        distances.append(
+            haversine_distance(
+                float(vehicle.latitude), float(vehicle.longitude), load_lat, load_lon
+            )
+        )
+
+    planned_date_matches = vehicle.planned_date_time is None or (
+        load.pick_up_date is not None and vehicle.planned_date_time <= load.pick_up_date
+    )
+    if (
+        vehicle.is_planned_location_active
+        and vehicle.planned_latitude is not None
+        and vehicle.planned_longitude is not None
+        and vehicle.planned_address
+        and planned_date_matches
+    ):
+        distances.append(
+            haversine_distance(
+                float(vehicle.planned_latitude),
+                float(vehicle.planned_longitude),
+                load_lat,
+                load_lon,
+            )
+        )
+
+    if not distances or min(distances) > radius_miles + 0.5:
+        return False
+    if not _match_vehicle_type(load.vehicle_type, vehicle.all_type_names):
+        return False
+
+    payload = float(vehicle.payload_lbs) if vehicle.payload_lbs is not None else None
+    return payload is None or payload >= float(load.weight or 0)

@@ -621,5 +621,80 @@ class LoadDetailInfoTeamFilterTests(unittest.IsolatedAsyncioTestCase):
         )
 
 
+class LoadDetailInfoFavoriteWithoutFiltersTests(unittest.IsolatedAsyncioTestCase):
+    def _load(self, *, latitude: float = 40.0) -> Mock:
+        return Mock(
+            id=34,
+            pick_up_latitude=latitude,
+            pick_up_longitude=-75.0,
+            pick_up_date=None,
+            vehicle_type="Small Straight",
+            weight=10000,
+            miles_out=7,
+            nearest_vehicles_count=3,
+        )
+
+    def _vehicle(
+        self,
+        *,
+        latitude: float = 40.01,
+        vehicle_type: str = "Small Straight",
+        payload_lbs: int | None = 12000,
+    ) -> Mock:
+        return Mock(
+            is_current_location_active=True,
+            latitude=latitude,
+            longitude=-75.0,
+            is_planned_location_active=False,
+            planned_latitude=None,
+            planned_longitude=None,
+            planned_address=None,
+            planned_date_time=None,
+            payload_lbs=payload_lbs,
+            all_type_names=[vehicle_type],
+        )
+
+    def _service(self, load: Mock, favorites: list[Mock]) -> LoadDetailService:
+        session = Mock()
+        session.scalar = AsyncMock(return_value=load)
+        favorite_result = Mock()
+        favorite_result.unique.return_value.all.return_value = favorites
+        session.scalars = AsyncMock(return_value=favorite_result)
+        return LoadDetailService(session, CurrentUser(user_id=7), tenant=None)
+
+    async def test_get_info_without_filters_returns_favorite_fields(self) -> None:
+        service = self._service(self._load(), [self._vehicle()])
+
+        info = await service.get_info(34, LoadFilter())
+
+        self.assertIsNotNone(info)
+        self.assertIn("has_favorite", info.model_dump())
+        self.assertTrue(info.has_favorite)
+        self.assertEqual(info.miles_out, 7)
+        self.assertEqual(info.nearest_vehicles_count, 3)
+
+    async def test_get_info_without_filters_ignores_favorite_too_far_or_incompatible(self) -> None:
+        far_or_incompatible = [
+            self._vehicle(latitude=35.0),
+            self._vehicle(vehicle_type="Flatbed"),
+            self._vehicle(payload_lbs=5000),
+        ]
+        service = self._service(self._load(), far_or_incompatible)
+
+        info = await service.get_info(34, LoadFilter())
+
+        self.assertIsNotNone(info)
+        self.assertFalse(info.has_favorite)
+
+    async def test_get_info_without_filters_is_false_when_user_has_no_favorites(self) -> None:
+        service = self._service(self._load(), [])
+
+        info = await service.get_info(34, LoadFilter())
+
+        self.assertIsNotNone(info)
+        self.assertIn("has_favorite", info.model_dump())
+        self.assertFalse(info.has_favorite)
+
+
 if __name__ == "__main__":
     unittest.main()
