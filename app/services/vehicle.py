@@ -297,11 +297,12 @@ class VehicleListService:
         combined = filters.combined()
         where = and_(base, combined) if combined is not None else base
 
-        order = [self._favorite_exists().desc()]
+        order = []
         if params.vehicle_ids and not show_only_selected:
             order.append(
                 case((Vehicle.id.in_(params.vehicle_ids), 0), else_=1).asc()
             )
+        order.append(self._favorite_exists().desc())
         order.append(Vehicle.id.desc())
         total_count = (
             select(func.count())
@@ -521,9 +522,10 @@ class VehicleListService:
                 )
 
             unioned = union_all(sel, planned).subquery("veh")
-            bid_order = [unioned.c.has_favorite.desc()]
+            bid_order = []
             if params.vehicle_ids and not show_only_selected:
                 bid_order.append(unioned.c.is_selected_vehicle.desc())
+            bid_order.append(unioned.c.has_favorite.desc())
             bid_order.extend(
                 [
                     unioned.c.is_requested_vehicle.desc(),
@@ -590,9 +592,10 @@ class VehicleListService:
 
         unioned = union_all(cur, pln).subquery("veh")
 
-        dist_order = [unioned.c.has_favorite.desc()]
+        dist_order = []
         if params.vehicle_ids and not show_only_selected:
             dist_order.append(unioned.c.is_selected_vehicle.desc())
+        dist_order.append(unioned.c.has_favorite.desc())
         dist_order.extend(
             [
                 unioned.c.is_driver_bid_vehicle.desc(),
