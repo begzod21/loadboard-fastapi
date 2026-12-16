@@ -525,7 +525,14 @@ class VehicleListService:
             bid_order = []
             if params.vehicle_ids and not show_only_selected:
                 bid_order.append(unioned.c.is_selected_vehicle.desc())
-            bid_order.append(unioned.c.has_favorite.desc())
+            bid_order.append(
+                and_(
+                    unioned.c.has_favorite,
+                    func.coalesce(
+                        unioned.c.sky_distance <= 100, literal(False)
+                    ),
+                ).desc()
+            )
             bid_order.extend(
                 [
                     unioned.c.is_requested_vehicle.desc(),
@@ -595,7 +602,14 @@ class VehicleListService:
         dist_order = []
         if params.vehicle_ids and not show_only_selected:
             dist_order.append(unioned.c.is_selected_vehicle.desc())
-        dist_order.append(unioned.c.has_favorite.desc())
+        dist_order.append(
+            and_(
+                unioned.c.has_favorite,
+                func.coalesce(
+                    unioned.c.sky_distance <= 100, literal(False)
+                ),
+            ).desc()
+        )
         dist_order.extend(
             [
                 unioned.c.is_driver_bid_vehicle.desc(),
