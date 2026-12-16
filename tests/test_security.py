@@ -222,6 +222,72 @@ class VehicleListServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("owner_vehiclefavorite.user_id = 7", sql)
         self.assertIn("owner_vehiclefavorite.vehicle_id = owner_vehicle.id", sql)
 
+    async def test_plain_list_orders_favorites_first(self) -> None:
+        user = CurrentUser(user_id=7)
+        user.get_vehicle_team_condition = Mock(return_value=true())
+        session = Mock()
+        rows = Mock()
+        rows.unique.return_value.all.return_value = []
+        session.execute = AsyncMock(return_value=rows)
+        session.scalar = AsyncMock(return_value=0)
+
+        service = VehicleListService(session, user)
+        await service._plain_list(VehicleFilter(), VehicleListParams())
+
+        sql = self._compile(session.execute.await_args.args[0])
+        order_by = sql.split("ORDER BY", 1)[1]
+        favorite_pos = order_by.find("owner_vehiclefavorite")
+        self.assertNotEqual(favorite_pos, -1)
+        self.assertLess(favorite_pos, order_by.find("owner_vehicle.id DESC"))
+
+    async def test_distance_list_orders_favorites_first(self) -> None:
+        user = Mock()
+        user.user_id = 7
+        user.get_vehicle_team_condition.return_value = true()
+        service = VehicleListService(Mock(), user)
+        service._materialise = AsyncMock(return_value=(0, []))
+
+        await service._distance_list(
+            40.0,
+            -75.0,
+            170,
+            None,
+            [],
+            False,
+            34,
+            VehicleListParams(load_id=34),
+            pickup_date=None,
+            filters=VehicleFilter(),
+        )
+
+        statement = service._materialise.await_args.args[0]
+        sql = self._compile(statement)
+        self.assertIn("ORDER BY veh.has_favorite DESC", sql)
+
+    async def test_bid_distance_list_orders_favorites_first(self) -> None:
+        user = Mock()
+        user.user_id = 7
+        user.get_vehicle_team_condition.return_value = true()
+        service = VehicleListService(Mock(), user)
+        service._materialise = AsyncMock(return_value=(0, []))
+
+        await service._distance_list(
+            40.0,
+            -75.0,
+            170,
+            12,
+            [],
+            True,
+            34,
+            VehicleListParams(load_id=34, bid_id=646),
+            pickup_date=None,
+            filters=VehicleFilter(),
+        )
+
+        statement = service._materialise.await_args.args[0]
+        sql = self._compile(statement)
+        self.assertIn("ORDER BY veh.has_favorite DESC", sql)
+
     async def test_favorite_flag_is_false_without_a_current_user(self) -> None:
         service = VehicleListService(Mock(), CurrentUser())
 
@@ -251,6 +317,7 @@ class VehicleListServiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_distance_load_list_excludes_planned_location_for_asap(self) -> None:
         user = Mock()
+        user.user_id = None
         user.get_vehicle_team_condition.return_value = true()
         service = VehicleListService(Mock(), user)
         service._materialise = AsyncMock(return_value=(0, []))
@@ -274,6 +341,7 @@ class VehicleListServiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_bid_distance_list_includes_planned_locations(self) -> None:
         user = Mock()
+        user.user_id = None
         user.get_vehicle_team_condition.return_value = true()
         service = VehicleListService(Mock(), user)
         service._materialise = AsyncMock(return_value=(0, []))

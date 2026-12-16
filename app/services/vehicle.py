@@ -297,7 +297,7 @@ class VehicleListService:
         combined = filters.combined()
         where = and_(base, combined) if combined is not None else base
 
-        order = []
+        order = [self._favorite_exists().desc()]
         if params.vehicle_ids and not show_only_selected:
             order.append(
                 case((Vehicle.id.in_(params.vehicle_ids), 0), else_=1).asc()
@@ -440,6 +440,7 @@ class VehicleListService:
             dbp.label("driver_bid_price"),
             owner_bid_col.label("owner_bid"),
             is_on_load_col.label("is_on_load"),
+            self._favorite_exists().label("has_favorite"),
         ]
         if params.vehicle_ids and not show_only_selected:
             common_cols.append(
@@ -520,7 +521,7 @@ class VehicleListService:
                 )
 
             unioned = union_all(sel, planned).subquery("veh")
-            bid_order = []
+            bid_order = [unioned.c.has_favorite.desc()]
             if params.vehicle_ids and not show_only_selected:
                 bid_order.append(unioned.c.is_selected_vehicle.desc())
             bid_order.extend(
@@ -589,7 +590,7 @@ class VehicleListService:
 
         unioned = union_all(cur, pln).subquery("veh")
 
-        dist_order = []
+        dist_order = [unioned.c.has_favorite.desc()]
         if params.vehicle_ids and not show_only_selected:
             dist_order.append(unioned.c.is_selected_vehicle.desc())
         dist_order.extend(
