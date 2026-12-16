@@ -41,6 +41,7 @@ from ..schemas.vehicle import VehicleSchema
 from .mapbox import MapService
 
 EARTH_RADIUS_MILES = 3958.756
+FAVORITE_VEHICLE_RADIUS_MILES = 100.0
 MILES_PER_DEGREE_LATITUDE = 69.0
 vehicle_favorites = table(
     "owner_vehiclefavorite",
@@ -529,7 +530,8 @@ class VehicleListService:
                 and_(
                     unioned.c.has_favorite,
                     func.coalesce(
-                        unioned.c.sky_distance <= 100, literal(False)
+                        unioned.c.sky_distance <= FAVORITE_VEHICLE_RADIUS_MILES,
+                        literal(False),
                     ),
                 ).desc()
             )
@@ -606,7 +608,8 @@ class VehicleListService:
             and_(
                 unioned.c.has_favorite,
                 func.coalesce(
-                    unioned.c.sky_distance <= 100, literal(False)
+                    unioned.c.sky_distance <= FAVORITE_VEHICLE_RADIUS_MILES,
+                    literal(False),
                 ),
             ).desc()
         )

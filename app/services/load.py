@@ -29,7 +29,12 @@ from ..schemas.load import (
 )
 from ..schemas.company import TenantCompanyOut
 from .notify import SenderToWebSocket
-from .vehicle import _bounding_box, vehicle_favorite_exists, vehicle_favorites
+from .vehicle import (
+    FAVORITE_VEHICLE_RADIUS_MILES,
+    _bounding_box,
+    vehicle_favorite_exists,
+    vehicle_favorites,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -443,7 +448,9 @@ class LoadDetailService:
                 nearest_vehicles_count=load.nearest_vehicles_count or 0,
                 miles_out_by_type=0,
                 nearest_vehicles_count_by_type=0,
-                has_favorite=await self._has_favorite_nearby(load, 300.0, filters),
+                has_favorite=await self._has_favorite_nearby(
+                    load, FAVORITE_VEHICLE_RADIUS_MILES, filters
+                ),
             )
 
         if load.pick_up_latitude is None or load.pick_up_longitude is None:
@@ -633,7 +640,13 @@ class LoadDetailService:
             if has_matching and not is_matching_vehicle:
                 continue
 
-            if row_has_favorite:
+            if row_has_favorite and (
+                (d_curr is not None and d_curr <= FAVORITE_VEHICLE_RADIUS_MILES)
+                or (
+                    d_plan is not None
+                    and d_plan <= FAVORITE_VEHICLE_RADIUS_MILES
+                )
+            ):
                 has_favorite_in_radius = True
 
             if curr_in_radius:

@@ -272,7 +272,7 @@ class VehicleListServiceTests(unittest.IsolatedAsyncioTestCase):
         sql = self._compile(statement)
         self.assertIn(
             "ORDER BY veh.is_selected_vehicle DESC, "
-            "(veh.has_favorite AND coalesce(veh.sky_distance <= 100, false)) DESC, "
+            "(veh.has_favorite AND coalesce(veh.sky_distance <= 100.0, false)) DESC, "
             "veh.is_driver_bid_vehicle DESC, veh.sky_distance ASC",
             sql,
         )
@@ -300,7 +300,7 @@ class VehicleListServiceTests(unittest.IsolatedAsyncioTestCase):
         statement = service._materialise.await_args.args[0]
         sql = self._compile(statement)
         self.assertIn(
-            "ORDER BY (veh.has_favorite AND coalesce(veh.sky_distance <= 100, false)) DESC, "
+            "ORDER BY (veh.has_favorite AND coalesce(veh.sky_distance <= 100.0, false)) DESC, "
             "veh.is_requested_vehicle DESC, veh.is_driver_bid_vehicle DESC, "
             "veh.sky_distance ASC",
             sql,
@@ -770,6 +770,54 @@ class LoadDetailInfoFavoriteWithoutFiltersTests(unittest.IsolatedAsyncioTestCase
         info = await service.get_info(34, LoadFilter())
 
         self.assertIsNotNone(info)
+        self.assertFalse(info.has_favorite)
+
+    async def test_get_info_without_filters_favorite_counts_only_within_100_miles(self) -> None:
+        near = self._vehicle(latitude=41.2)
+        far = self._vehicle(latitude=41.6)
+
+        near_info = await self._service(self._load(), [near]).get_info(
+            34, LoadFilter()
+        )
+        far_info = await self._service(self._load(), [far]).get_info(
+            34, LoadFilter()
+        )
+
+        self.assertTrue(near_info.has_favorite)
+        self.assertFalse(far_info.has_favorite)
+
+    async def test_get_info_with_radius_favorite_counts_only_within_100_miles(self) -> None:
+        load = Mock(
+            id=34,
+            pick_up_latitude=40.0,
+            pick_up_longitude=-75.0,
+            vehicle_type=None,
+            weight=0,
+        )
+        far_vehicle = Mock(
+            id=12,
+            is_current_location_active=True,
+            is_planned_location_active=False,
+            latitude=41.6,
+            longitude=-75.0,
+            planned_latitude=None,
+            planned_longitude=None,
+            planned_address=None,
+            planned_date_time=None,
+            payload_lbs=None,
+            all_type_names=[],
+        )
+        session = Mock()
+        session.scalar = AsyncMock(return_value=load)
+        vehicle_result = Mock()
+        vehicle_result.unique.return_value.all.return_value = [(far_vehicle, True)]
+        session.execute = AsyncMock(return_value=vehicle_result)
+
+        service = LoadDetailService(session, CurrentUser(user_id=7), tenant=None)
+        info = await service.get_info(34, LoadFilter(radius=300))
+
+        self.assertIsNotNone(info)
+        self.assertEqual(info.nearest_vehicles_count, 1)
         self.assertFalse(info.has_favorite)
 
     async def test_get_info_without_filters_is_false_when_user_has_no_favorites(self) -> None:
