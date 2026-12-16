@@ -272,7 +272,7 @@ class VehicleListServiceTests(unittest.IsolatedAsyncioTestCase):
         sql = self._compile(statement)
         self.assertIn(
             "ORDER BY veh.is_selected_vehicle DESC, "
-            "(veh.has_favorite AND veh.sky_distance <= 100) DESC, "
+            "(veh.has_favorite AND coalesce(veh.sky_distance <= 100, false)) DESC, "
             "veh.is_driver_bid_vehicle DESC, veh.sky_distance ASC",
             sql,
         )
@@ -300,7 +300,7 @@ class VehicleListServiceTests(unittest.IsolatedAsyncioTestCase):
         statement = service._materialise.await_args.args[0]
         sql = self._compile(statement)
         self.assertIn(
-            "ORDER BY (veh.has_favorite AND veh.sky_distance <= 100) DESC, "
+            "ORDER BY (veh.has_favorite AND coalesce(veh.sky_distance <= 100, false)) DESC, "
             "veh.is_requested_vehicle DESC, veh.is_driver_bid_vehicle DESC, "
             "veh.sky_distance ASC",
             sql,
