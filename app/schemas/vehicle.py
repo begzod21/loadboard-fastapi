@@ -49,6 +49,7 @@ class VehicleSchema(BaseModel):
     is_on_load: bool | None = None
     is_requested_vehicle: bool | None = None
     has_favorite: bool = False
+    favorite_color: str | None = None
 
     road_duration: str | None = None
 
@@ -105,6 +106,7 @@ class VehicleSchema(BaseModel):
         is_on_load: bool | None = None,
         is_requested_vehicle: bool | None = None,
         has_favorite: bool = False,
+        favorite_color: str | None = None,
         road_distance: float | None = None,
         road_duration: str | None = None,
     ) -> "VehicleSchema":
@@ -168,6 +170,7 @@ class VehicleSchema(BaseModel):
             is_on_load=is_on_load,
             is_requested_vehicle=is_requested_vehicle,
             has_favorite=has_favorite,
+            favorite_color=favorite_color,
             road_duration=road_duration,
             equipment_names=vehicle.equipment_names,
             equipment_short_names=vehicle.equipment_short_names,

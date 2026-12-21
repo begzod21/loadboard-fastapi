@@ -207,7 +207,9 @@ class VehicleListServiceTests(unittest.IsolatedAsyncioTestCase):
         user.get_vehicle_team_condition = Mock(return_value=true())
         session = Mock()
         rows = Mock()
-        rows.unique.return_value.all.return_value = [(Vehicle(id=12), 1, True)]
+        rows.unique.return_value.all.return_value = [
+            (Vehicle(id=12), 1, True, "#ff0000")
+        ]
         session.execute = AsyncMock(return_value=rows)
 
         service = VehicleListService(session, user)
@@ -218,6 +220,7 @@ class VehicleListServiceTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(count, 1)
         self.assertTrue(results[0].has_favorite)
+        self.assertEqual(results[0].favorite_color, "#ff0000")
         sql = self._compile(session.execute.await_args.args[0])
         self.assertIn("owner_vehiclefavorite.user_id = 7", sql)
         self.assertIn("owner_vehiclefavorite.vehicle_id = owner_vehicle.id", sql)
@@ -272,8 +275,9 @@ class VehicleListServiceTests(unittest.IsolatedAsyncioTestCase):
         sql = self._compile(statement)
         self.assertIn(
             "ORDER BY veh.is_selected_vehicle DESC, "
-            "(veh.has_favorite AND coalesce(veh.sky_distance <= 100.0, false)) DESC, "
-            "veh.is_driver_bid_vehicle DESC, veh.sky_distance ASC",
+            "(veh.has_favorite AND coalesce(veh.sky_distance <= CASE WHEN "
+            "(veh.favorite_miles_out > 0) THEN veh.favorite_miles_out ELSE 100.0 END, "
+            "false)) DESC, veh.is_driver_bid_vehicle DESC, veh.sky_distance ASC",
             sql,
         )
 
@@ -300,8 +304,9 @@ class VehicleListServiceTests(unittest.IsolatedAsyncioTestCase):
         statement = service._materialise.await_args.args[0]
         sql = self._compile(statement)
         self.assertIn(
-            "ORDER BY (veh.has_favorite AND coalesce(veh.sky_distance <= 100.0, false)) DESC, "
-            "veh.is_requested_vehicle DESC, veh.is_driver_bid_vehicle DESC, "
+            "ORDER BY (veh.has_favorite AND coalesce(veh.sky_distance <= CASE WHEN "
+            "(veh.favorite_miles_out > 0) THEN veh.favorite_miles_out ELSE 100.0 END, "
+            "false)) DESC, veh.is_requested_vehicle DESC, veh.is_driver_bid_vehicle DESC, "
             "veh.sky_distance ASC",
             sql,
         )
@@ -447,8 +452,8 @@ class LoadDetailInfoTeamFilterTests(unittest.IsolatedAsyncioTestCase):
         session.scalar = AsyncMock(return_value=load)
         vehicle_result = Mock()
         vehicle_result.unique.return_value.all.return_value = [
-            (matching_vehicle, True),
-            (wrong_type_vehicle, False),
+            (matching_vehicle, True, 100, "#ff0000"),
+            (wrong_type_vehicle, False, None, None),
         ]
         session.execute = AsyncMock(return_value=vehicle_result)
 
@@ -511,9 +516,9 @@ class LoadDetailInfoTeamFilterTests(unittest.IsolatedAsyncioTestCase):
         session.scalar = AsyncMock(return_value=load)
         vehicle_result = Mock()
         vehicle_result.unique.return_value.all.return_value = [
-            (planned_only_vehicle, False),
-            (current_only_vehicle, False),
-            (inactive_vehicle, True),
+            (planned_only_vehicle, False, None, None),
+            (current_only_vehicle, False, None, None),
+            (inactive_vehicle, True, 100, "#ff0000"),
         ]
         session.execute = AsyncMock(return_value=vehicle_result)
 
@@ -551,7 +556,9 @@ class LoadDetailInfoTeamFilterTests(unittest.IsolatedAsyncioTestCase):
         session = Mock()
         session.scalar = AsyncMock(return_value=load)
         vehicle_result = Mock()
-        vehicle_result.unique.return_value.all.return_value = [(vehicle, True)]
+        vehicle_result.unique.return_value.all.return_value = [
+            (vehicle, True, 100, "#ff0000")
+        ]
         session.execute = AsyncMock(return_value=vehicle_result)
 
         service = LoadDetailService(session, CurrentUser(user_id=7), tenant=None)
@@ -559,6 +566,7 @@ class LoadDetailInfoTeamFilterTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertIsNotNone(info)
         self.assertTrue(info.has_favorite)
+        self.assertEqual(info.favorite_color, "#ff0000")
         sql = str(
             session.execute.await_args.args[0].compile(
                 compile_kwargs={"literal_binds": True}
@@ -671,7 +679,9 @@ class LoadDetailInfoTeamFilterTests(unittest.IsolatedAsyncioTestCase):
             session = Mock()
             session.scalar = AsyncMock(return_value=load)
             vehicle_result = Mock()
-            vehicle_result.unique.return_value.all.return_value = [(vehicle, False)]
+            vehicle_result.unique.return_value.all.return_value = [
+                (vehicle, False, None, None)
+            ]
             session.execute = AsyncMock(return_value=vehicle_result)
 
             user = Mock()
@@ -726,6 +736,8 @@ class LoadDetailInfoFavoriteWithoutFiltersTests(unittest.IsolatedAsyncioTestCase
         latitude: float = 40.01,
         vehicle_type: str = "Small Straight",
         payload_lbs: int | None = 12000,
+        miles_out: int | None = 100,
+        color: str | None = None,
     ) -> Mock:
         return Mock(
             is_current_location_active=True,
@@ -738,14 +750,18 @@ class LoadDetailInfoFavoriteWithoutFiltersTests(unittest.IsolatedAsyncioTestCase
             planned_date_time=None,
             payload_lbs=payload_lbs,
             all_type_names=[vehicle_type],
+            miles_out=miles_out,
+            color=color,
         )
 
     def _service(self, load: Mock, favorites: list[Mock]) -> LoadDetailService:
         session = Mock()
         session.scalar = AsyncMock(return_value=load)
         favorite_result = Mock()
-        favorite_result.unique.return_value.all.return_value = favorites
-        session.scalars = AsyncMock(return_value=favorite_result)
+        favorite_result.unique.return_value.all.return_value = [
+            (vehicle, vehicle.miles_out, vehicle.color) for vehicle in favorites
+        ]
+        session.execute = AsyncMock(return_value=favorite_result)
         return LoadDetailService(session, CurrentUser(user_id=7), tenant=None)
 
     async def test_get_info_without_filters_returns_favorite_fields(self) -> None:
@@ -810,7 +826,9 @@ class LoadDetailInfoFavoriteWithoutFiltersTests(unittest.IsolatedAsyncioTestCase
         session = Mock()
         session.scalar = AsyncMock(return_value=load)
         vehicle_result = Mock()
-        vehicle_result.unique.return_value.all.return_value = [(far_vehicle, True)]
+        vehicle_result.unique.return_value.all.return_value = [
+            (far_vehicle, True, 100, "#ff0000")
+        ]
         session.execute = AsyncMock(return_value=vehicle_result)
 
         service = LoadDetailService(session, CurrentUser(user_id=7), tenant=None)
@@ -819,6 +837,34 @@ class LoadDetailInfoFavoriteWithoutFiltersTests(unittest.IsolatedAsyncioTestCase
         self.assertIsNotNone(info)
         self.assertEqual(info.nearest_vehicles_count, 1)
         self.assertFalse(info.has_favorite)
+
+    async def test_get_info_without_filters_uses_favorite_miles_out_as_radius_and_returns_color(
+        self,
+    ) -> None:
+        far_but_within_favorite_limit = self._vehicle(
+            latitude=41.6, miles_out=200, color="#00ff00"
+        )
+
+        info = await self._service(
+            self._load(), [far_but_within_favorite_limit]
+        ).get_info(34, LoadFilter())
+
+        self.assertIsNotNone(info)
+        self.assertTrue(info.has_favorite)
+        self.assertEqual(info.favorite_color, "#00ff00")
+
+    async def test_get_info_without_filters_falls_back_to_100_miles_for_invalid_miles_out(
+        self,
+    ) -> None:
+        far_vehicle = self._vehicle(latitude=41.6, miles_out=0)
+
+        info = await self._service(self._load(), [far_vehicle]).get_info(
+            34, LoadFilter()
+        )
+
+        self.assertIsNotNone(info)
+        self.assertFalse(info.has_favorite)
+        self.assertIsNone(info.favorite_color)
 
     async def test_get_info_without_filters_is_false_when_user_has_no_favorites(self) -> None:
         service = self._service(self._load(), [])

@@ -18,6 +18,7 @@ from math import cos, radians
 from sqlalchemy import (
     Float,
     Integer,
+    String,
     and_,
     case,
     cast,
@@ -47,7 +48,50 @@ vehicle_favorites = table(
     "owner_vehiclefavorite",
     column("user_id", Integer),
     column("vehicle_id", Integer),
+    column("miles_out", Integer),
+    column("color", String),
 )
+
+
+def favorite_radius_miles(miles_out: object | None) -> float:
+    try:
+        radius = float(miles_out)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return FAVORITE_VEHICLE_RADIUS_MILES
+    return radius if radius > 0 else FAVORITE_VEHICLE_RADIUS_MILES
+
+
+def _vehicle_favorite_scalar(user_id: int | None, field):
+    if user_id is None:
+        return literal(None, type_=field.type)
+    return (
+        select(field)
+        .where(
+            vehicle_favorites.c.user_id == user_id,
+            vehicle_favorites.c.vehicle_id == Vehicle.id,
+        )
+        .limit(1)
+        .scalar_subquery()
+    )
+
+
+def vehicle_favorite_miles_out(user_id: int | None):
+    return _vehicle_favorite_scalar(user_id, vehicle_favorites.c.miles_out)
+
+
+def vehicle_favorite_color(user_id: int | None):
+    return _vehicle_favorite_scalar(user_id, vehicle_favorites.c.color)
+
+
+def _favorite_within_radius(sky_distance_col, miles_out_col):
+    return func.coalesce(
+        sky_distance_col
+        <= case(
+            (miles_out_col > 0, miles_out_col),
+            else_=FAVORITE_VEHICLE_RADIUS_MILES,
+        ),
+        literal(False),
+    )
 
 
 def vehicle_favorite_exists(user_id: int | None):
@@ -317,6 +361,7 @@ class VehicleListService:
                 Vehicle,
                 total_count.label("_total_count"),
                 self._favorite_exists().label("_has_favorite"),
+                vehicle_favorite_color(self.user.user_id).label("_favorite_color"),
             )
             .where(where)
             .order_by(*order)
@@ -333,7 +378,7 @@ class VehicleListService:
         rows = (await self.session.execute(stmt)).unique().all()
         if rows:
             count = rows[0][1]
-            vehicles = [(row[0], bool(row[2])) for row in rows]
+            vehicles = [(row[0], bool(row[2]), row[3]) for row in rows]
         else:
             # The count scalar has no result row to carry its value on an empty page.
             count = await self.session.scalar(
@@ -341,8 +386,12 @@ class VehicleListService:
             )
             vehicles = []
         results = [
-            VehicleSchema.from_vehicle(v, has_favorite=has_favorite)
-            for v, has_favorite in vehicles
+            VehicleSchema.from_vehicle(
+                v,
+                has_favorite=has_favorite,
+                favorite_color=favorite_color,
+            )
+            for v, has_favorite, favorite_color in vehicles
         ]
         return int(count or 0), results
 
@@ -443,6 +492,7 @@ class VehicleListService:
             owner_bid_col.label("owner_bid"),
             is_on_load_col.label("is_on_load"),
             self._favorite_exists().label("has_favorite"),
+            vehicle_favorite_miles_out(self.user.user_id).label("favorite_miles_out"),
         ]
         if params.vehicle_ids and not show_only_selected:
             common_cols.append(
@@ -529,9 +579,9 @@ class VehicleListService:
             bid_order.append(
                 and_(
                     unioned.c.has_favorite,
-                    func.coalesce(
-                        unioned.c.sky_distance <= FAVORITE_VEHICLE_RADIUS_MILES,
-                        literal(False),
+                    _favorite_within_radius(
+                        unioned.c.sky_distance,
+                        unioned.c.favorite_miles_out,
                     ),
                 ).desc()
             )
@@ -607,9 +657,9 @@ class VehicleListService:
         dist_order.append(
             and_(
                 unioned.c.has_favorite,
-                func.coalesce(
-                    unioned.c.sky_distance <= FAVORITE_VEHICLE_RADIUS_MILES,
-                    literal(False),
+                _favorite_within_radius(
+                    unioned.c.sky_distance,
+                    unioned.c.favorite_miles_out,
                 ),
             ).desc()
         )
@@ -644,7 +694,11 @@ class VehicleListService:
 
         vehicle_rows = (
             await self.session.execute(
-                select(Vehicle, self._favorite_exists().label("has_favorite"))
+                select(
+                    Vehicle,
+                    self._favorite_exists().label("has_favorite"),
+                    vehicle_favorite_color(self.user.user_id).label("favorite_color"),
+                )
                 .where(Vehicle.id.in_(vids))
                 .options(
                     defer(Vehicle.location),
@@ -656,13 +710,15 @@ class VehicleListService:
             )
         ).unique().all()
         by_id = {
-            vehicle.id: (vehicle, bool(has_favorite))
-            for vehicle, has_favorite in vehicle_rows
+            vehicle.id: (vehicle, bool(has_favorite), favorite_color)
+            for vehicle, has_favorite, favorite_color in vehicle_rows
         }
 
         results: list[VehicleSchema] = []
         for row in rows:
-            vehicle, has_favorite = by_id.get(row[id_key], (None, False))
+            vehicle, has_favorite, favorite_color = by_id.get(
+                row[id_key], (None, False, None)
+            )
             if vehicle is None:
                 continue
             sky_dist = row.get("sky_distance")
@@ -676,6 +732,7 @@ class VehicleListService:
                     is_on_load=row.get("is_on_load"),
                     is_requested_vehicle=row.get("is_requested_vehicle"),
                     has_favorite=has_favorite,
+                    favorite_color=favorite_color,
                 )
             )
         return count, results

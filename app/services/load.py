@@ -30,9 +30,11 @@ from ..schemas.load import (
 from ..schemas.company import TenantCompanyOut
 from .notify import SenderToWebSocket
 from .vehicle import (
-    FAVORITE_VEHICLE_RADIUS_MILES,
     _bounding_box,
+    favorite_radius_miles,
+    vehicle_favorite_color,
     vehicle_favorite_exists,
+    vehicle_favorite_miles_out,
     vehicle_favorites,
 )
 
@@ -318,14 +320,17 @@ class LoadDetailService:
     async def _has_favorite_nearby(
         self,
         load: Load,
-        radius_miles: float,
         filters: LoadFilter,
-    ) -> bool:
-        if self.user.user_id is None or radius_miles <= 0:
-            return False
+    ) -> tuple[bool, str | None]:
+        if self.user.user_id is None:
+            return False, None
         favorites = (
-            await self.session.scalars(
-                select(Vehicle)
+            await self.session.execute(
+                select(
+                    Vehicle,
+                    vehicle_favorites.c.miles_out,
+                    vehicle_favorites.c.color,
+                )
                 .join(vehicle_favorites, vehicle_favorites.c.vehicle_id == Vehicle.id)
                 .where(
                     vehicle_favorites.c.user_id == self.user.user_id,
@@ -344,10 +349,12 @@ class LoadDetailService:
                 )
             )
         ).unique().all()
-        return any(
-            _favorite_vehicle_matches_load(load, vehicle, radius_miles)
-            for vehicle in favorites
-        )
+        for vehicle, miles_out, color in favorites:
+            if _favorite_vehicle_matches_load(
+                load, vehicle, favorite_radius_miles(miles_out)
+            ):
+                return True, color
+        return False, None
 
     async def get_info(
         self,
@@ -442,15 +449,17 @@ class LoadDetailService:
             radius_miles = 0.0
 
         if mode == "none":
+            has_favorite, favorite_color = await self._has_favorite_nearby(
+                load, filters
+            )
             return LoadDetailInfoSchema(
                 id=load.id,
                 miles_out=load.miles_out or 0,
                 nearest_vehicles_count=load.nearest_vehicles_count or 0,
                 miles_out_by_type=0,
                 nearest_vehicles_count_by_type=0,
-                has_favorite=await self._has_favorite_nearby(
-                    load, FAVORITE_VEHICLE_RADIUS_MILES, filters
-                ),
+                has_favorite=has_favorite,
+                favorite_color=favorite_color,
             )
 
         if load.pick_up_latitude is None or load.pick_up_longitude is None:
@@ -558,7 +567,11 @@ class LoadDetailService:
         vehicle_rows = (
             await self.session.execute(
                 v_query.add_columns(
-                    vehicle_favorite_exists(self.user.user_id).label("has_favorite")
+                    vehicle_favorite_exists(self.user.user_id).label("has_favorite"),
+                    vehicle_favorite_miles_out(self.user.user_id).label(
+                        "favorite_miles_out"
+                    ),
+                    vehicle_favorite_color(self.user.user_id).label("favorite_color"),
                 )
             )
         ).unique().all()
@@ -567,6 +580,7 @@ class LoadDetailService:
         selected_in_radius_count = 0
         selected_typed_in_radius_count = 0
         has_favorite_in_radius = False
+        favorite_color = None
 
         stats_distances: list[int] = []
         current_in_radius_count = 0
@@ -576,7 +590,12 @@ class LoadDetailService:
         current_typed_in_radius_count = 0
         planned_typed_in_radius_count = 0
 
-        for row, row_has_favorite in vehicle_rows:
+        for (
+            row,
+            row_has_favorite,
+            row_favorite_miles_out,
+            row_favorite_color,
+        ) in vehicle_rows:
             v_lat = float(row.latitude) if row.latitude is not None else None
             v_lon = float(row.longitude) if row.longitude is not None else None
             v_plat = (
@@ -640,13 +659,13 @@ class LoadDetailService:
             if has_matching and not is_matching_vehicle:
                 continue
 
+            favorite_radius = favorite_radius_miles(row_favorite_miles_out)
             if row_has_favorite and (
-                (d_curr is not None and d_curr <= FAVORITE_VEHICLE_RADIUS_MILES)
-                or (
-                    d_plan is not None
-                    and d_plan <= FAVORITE_VEHICLE_RADIUS_MILES
-                )
+                (d_curr is not None and d_curr <= favorite_radius)
+                or (d_plan is not None and d_plan <= favorite_radius)
             ):
+                if not has_favorite_in_radius:
+                    favorite_color = row_favorite_color
                 has_favorite_in_radius = True
 
             if curr_in_radius:
@@ -704,6 +723,7 @@ class LoadDetailService:
             miles_out_by_type=miles_out_by_type,
             nearest_vehicles_count_by_type=nearest_vehicles_count_by_type,
             has_favorite=has_favorite_in_radius,
+            favorite_color=favorite_color,
         )
 
 

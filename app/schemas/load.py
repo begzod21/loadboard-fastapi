@@ -174,6 +174,7 @@ class LoadDetailInfoSchema(BaseModel):
     miles_out_by_type: int = 0
     nearest_vehicles_count_by_type: int = 0
     has_favorite: bool = False
+    favorite_color: str | None = None
 
 
 
