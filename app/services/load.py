@@ -404,11 +404,6 @@ class LoadDetailService:
         has_radius = filters.radius is not None and filters.radius > 0
         has_matching = _is_truthy(filters.has_matching_vehicles)
         has_type_filter = bool(filters.vehicle_type or filters.vehicle_types)
-        requested_vehicle_types = ",".join(
-            value
-            for value in (filters.vehicle_type, filters.vehicle_types)
-            if value
-        )
         is_filtered = (
             has_vehicle_radius
             or has_radius
@@ -550,11 +545,7 @@ class LoadDetailService:
         matching_vehicle_type = load.vehicle_type
         matching_weight = load.weight or 0
 
-        matching_type_filter = (
-            requested_vehicle_types
-            if has_matching and requested_vehicle_types
-            else matching_vehicle_type
-        )
+        matching_type_filter = matching_vehicle_type
         matching_type_names = get_matching_type_names(matching_type_filter)
 
         matching_conditions = []
