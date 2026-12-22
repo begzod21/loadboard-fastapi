@@ -758,7 +758,55 @@ class LoadDetailInfoTeamFilterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(info.nearest_vehicles_count, 1)
         self.assertEqual(info.nearest_vehicles_count_by_type, 0)
 
-    async def test_get_info_with_has_matching_keeps_selected_vehicle_even_if_not_matching(self) -> None:
+    async def test_get_info_with_has_matching_uses_requested_vehicle_types_for_selected_vehicle(self) -> None:
+        load = Mock(
+            id=34,
+            pick_up_latitude=40.0,
+            pick_up_longitude=-75.0,
+            vehicle_type="Reefer",
+            weight=10000,
+        )
+        selected_large = Mock(
+            id=199,
+            is_current_location_active=True,
+            is_planned_location_active=False,
+            latitude=40.1,
+            longitude=-75.0,
+            planned_latitude=None,
+            planned_longitude=None,
+            planned_address=None,
+            planned_date_time=None,
+            payload_lbs=12000,
+            all_type_names=["Large Straight"],
+        )
+        session = Mock()
+        session.scalar = AsyncMock(return_value=load)
+        vehicle_result = Mock()
+        vehicle_result.unique.return_value.all.return_value = [
+            (selected_large, False, None, None)
+        ]
+        session.execute = AsyncMock(return_value=vehicle_result)
+
+        user = Mock()
+        user.user_id = None
+        user.get_vehicle_team_condition.return_value = true()
+        service = LoadDetailService(session, user, tenant=None)
+
+        info = await service.get_info(
+            34,
+            LoadFilter(
+                vehicle_type="Small Straight,Large Straight",
+                vehicle_ids="199",
+                vehicle_radius=100,
+                has_matching_vehicles=True,
+            ),
+        )
+
+        self.assertIsNotNone(info)
+        self.assertEqual(info.nearest_vehicles_count, 1)
+        self.assertEqual(info.nearest_vehicles_count_by_type, 1)
+
+    async def test_get_info_with_has_matching_rejects_selected_vehicle_if_not_matching(self) -> None:
         load = Mock(
             id=34,
             pick_up_latitude=40.0,
@@ -801,9 +849,85 @@ class LoadDetailInfoTeamFilterTests(unittest.IsolatedAsyncioTestCase):
             ),
         )
 
-        self.assertIsNotNone(info)
-        self.assertEqual(info.nearest_vehicles_count, 1)
-        self.assertEqual(info.nearest_vehicles_count_by_type, 1)
+        self.assertIsNone(info)
+
+    async def test_get_info_with_vehicle_ids_returns_404_when_selected_not_found(self) -> None:
+        load = Mock(
+            id=34,
+            pick_up_latitude=40.0,
+            pick_up_longitude=-75.0,
+            vehicle_type="Small Straight",
+            weight=10000,
+        )
+        session = Mock()
+        session.scalar = AsyncMock(return_value=load)
+        vehicle_result = Mock()
+        vehicle_result.unique.return_value.all.return_value = []
+        session.execute = AsyncMock(return_value=vehicle_result)
+
+        user = Mock()
+        user.user_id = None
+        user.get_vehicle_team_condition.return_value = true()
+        service = LoadDetailService(session, user, tenant=None)
+
+        info = await service.get_info(
+            34,
+            LoadFilter(vehicle_ids="172,38", vehicle_radius=250),
+        )
+
+        self.assertIsNone(info)
+
+    async def test_get_info_with_vehicle_ids_404s_when_only_other_vehicles_match(self) -> None:
+        load = Mock(
+            id=34,
+            pick_up_latitude=40.0,
+            pick_up_longitude=-75.0,
+            vehicle_type="Small Straight",
+            weight=10000,
+        )
+
+        def vehicle(vehicle_id: int, vehicle_type: str) -> Mock:
+            return Mock(
+                id=vehicle_id,
+                is_current_location_active=True,
+                is_planned_location_active=False,
+                latitude=40.1,
+                longitude=-75.0,
+                planned_latitude=None,
+                planned_longitude=None,
+                planned_address=None,
+                planned_date_time=None,
+                payload_lbs=12000,
+                all_type_names=[vehicle_type],
+            )
+
+        selected_flatbed = vehicle(199, "Flatbed")
+        other_matching = vehicle(50, "Small Straight")
+
+        session = Mock()
+        session.scalar = AsyncMock(return_value=load)
+        vehicle_result = Mock()
+        vehicle_result.unique.return_value.all.return_value = [
+            (selected_flatbed, False, None, None),
+            (other_matching, False, None, None),
+        ]
+        session.execute = AsyncMock(return_value=vehicle_result)
+
+        user = Mock()
+        user.get_vehicle_team_condition.return_value = true()
+        service = LoadDetailService(session, user, tenant=None)
+
+        info = await service.get_info(
+            34,
+            LoadFilter(
+                vehicle_type="Small Straight",
+                vehicle_ids="199",
+                vehicle_radius=100,
+                has_matching_vehicles=True,
+            ),
+        )
+
+        self.assertIsNone(info)
 
     async def test_get_info_checks_planned_date_against_load_pickup(self) -> None:
         async def get_info(

@@ -550,28 +550,24 @@ class LoadDetailService:
         matching_vehicle_type = load.vehicle_type
         matching_weight = load.weight or 0
 
-        matching_type_names = get_matching_type_names(matching_vehicle_type)
+        matching_type_filter = (
+            requested_vehicle_types
+            if has_matching and requested_vehicle_types
+            else matching_vehicle_type
+        )
+        matching_type_names = get_matching_type_names(matching_type_filter)
 
         matching_conditions = []
         if has_matching:
-            if matching_vehicle_type:
+            if matching_type_filter:
                 matching_conditions.append(
-                    build_matching_vehicle_type_condition(matching_vehicle_type)
-                )
-            if requested_vehicle_types:
-                matching_conditions.append(
-                    build_matching_vehicle_type_condition(requested_vehicle_types)
+                    build_matching_vehicle_type_condition(matching_type_filter)
                 )
             if matching_weight > 0:
                 matching_conditions.append(Vehicle.payload_lbs >= matching_weight)
 
         if matching_conditions:
-            if mode == "vehicle" and vehicle_ids:
-                v_query = v_query.where(
-                    or_(Vehicle.id.in_(vehicle_ids), and_(*matching_conditions))
-                )
-            else:
-                v_query = v_query.where(and_(*matching_conditions))
+            v_query = v_query.where(and_(*matching_conditions))
 
         vehicle_rows = (
             await self.session.execute(
@@ -665,7 +661,7 @@ class LoadDetailService:
             is_selected = mode == "vehicle" and row.id in selected_id_set
 
             # In has_matching mode, only consider vehicles that match both type and weight
-            if has_matching and not is_matching_vehicle and not is_selected:
+            if has_matching and not is_matching_vehicle:
                 continue
 
             favorite_radius = favorite_radius_miles(row_favorite_miles_out)
@@ -677,7 +673,7 @@ class LoadDetailService:
                     favorite_color = row_favorite_color
                 has_favorite_in_radius = True
 
-            counts_by_type = is_matching_vehicle or (has_matching and is_selected)
+            counts_by_type = is_matching_vehicle
 
             if curr_in_radius:
                 stats_distances.append(round(d_curr))  # type: ignore[arg-type]
@@ -713,14 +709,14 @@ class LoadDetailService:
 
             if nearest_vehicles_count == 0:
                 return None
-            if mode == "vehicle" and selected_in_radius_count == 0:
-                return None
         elif mode == "vehicle":
-            if selected_in_radius_count == 0:
-                return None
+            pass
         elif has_radius or has_team_filter:
             if nearest_vehicles_count == 0:
                 return None
+
+        if vehicle_ids and selected_in_radius_count == 0:
+            return None
 
         return LoadDetailInfoSchema(
             id=load.id,
